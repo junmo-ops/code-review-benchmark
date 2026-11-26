@@ -1,3 +1,4 @@
+import { CatalogPanel } from '../components/CatalogPanel';
 import {
   Alert,
   App,
@@ -16,7 +17,7 @@ import {
 import { GitRepositoryImport } from './GitRepositoryImport';
 import { UploadOutlined } from '@ant-design/icons';
 import type { UploadFile } from 'antd';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api, uploadChunk, uploadFingerprint } from '../api';
 import { useWorkbench } from '../context';
 import { useAction } from '../hooks/useAction';
@@ -239,7 +240,8 @@ export function Assets({ repository = false }: { repository?: boolean }) {
   const [editing, setEditing] = useState<Dataset>(),
     [form] = Form.useForm<{ name: string }>();
   const { run, busy, error, clear } = useAction();
-  const uploadRef = useRef<HTMLDivElement>(null);
+  const [importOpen, setImportOpen] = useState(false);
+  const [versionView, setVersionView] = useState<Repository>();
   const disabled = !editable(state) || importBusy;
   const mutate = async (path: string, data: unknown) => {
     const reply = await api<{ message: string }>(path, data);
@@ -322,21 +324,15 @@ export function Assets({ repository = false }: { repository?: boolean }) {
   ];
   const repoColumns = [
     { title: '仓库', dataIndex: 'repo' },
-    {
-      title: '版本历史',
-      key: 'versions',
-      render: (_: unknown, r: Repository) => (
-        <Space direction="vertical">
-          {r.versions.map((v) => (
-            <Space key={v.sha256}>
-              <Typography.Text code>{v.sha256.slice(0, 12)}</Typography.Text>
-              <Tag>{v.current ? '当前' : '历史'}</Tag>
-              {(v.size / 1024 ** 2).toFixed(1)} MiB
-            </Space>
-          ))}
-        </Space>
-      ),
-    },
+    { title: '当前版本指纹', render: (_: unknown, row: Repository) => {
+      const current = row.versions.find(item => item.current);
+      return current ? <Typography.Text code>{current.sha256.slice(0, 12)}</Typography.Text> : '—';
+    } },
+    { title: '已存版本', render: (_: unknown, row: Repository) => <Button type="link" onClick={() => setVersionView(row)}>{row.versions.length} 个版本</Button> },
+    { title: '当前大小', render: (_: unknown, row: Repository) => {
+      const current = row.versions.find(item => item.current);
+      return current ? (current.size / 1024 ** 2).toFixed(2) + ' MiB' : '—';
+    } },
     {
       title: '操作',
       key: 'actions',
@@ -345,7 +341,7 @@ export function Assets({ repository = false }: { repository?: boolean }) {
           <Button
             type="link"
             disabled={disabled}
-            onClick={() => uploadRef.current?.scrollIntoView({ behavior: 'smooth' })}
+            onClick={() => setImportOpen(true)}
           >
             更新版本
           </Button>
@@ -358,29 +354,19 @@ export function Assets({ repository = false }: { repository?: boolean }) {
   ];
   return (
     <>
-      <Heading
-        title={repository ? '仓库管理' : '案例集管理'}
-        description={
-          repository
-            ? '独立维护完整 Git 历史，多个案例集可重复引用。'
-            : '维护案例清单；更换案例数量无需重新上传仓库。'
-        }
-      />
-      <div ref={uploadRef}>
+      <Heading title={repository ? '仓库' : '案例集'} description={repository ? '保存案例使用的仓库与 Git 历史，同一仓库可供多个案例集复用。' : '按案例集创建测评，管理案例清单及仓库来源。'}
+        action={<Button type="primary" onClick={() => setImportOpen(true)} disabled={!editable(state)}>{repository ? '从 Git 导入' : '导入案例集'}</Button>} />
+      <Modal open={importOpen} title={repository ? '从 Git 导入仓库' : '导入案例集'} footer={null} width={700} onCancel={() => setImportOpen(false)}>
         {repository ? <GitRepositoryImport /> : <ResourceUpload kind="dataset" />}
-      </div>
-      <Card title={repository ? '已登记仓库' : '已登记案例集'}>
-        {repository ? (
-          <Table
-            rowKey="slug"
-            columns={repoColumns}
-            dataSource={state.case_assets?.repositories ?? []}
-            scroll={{ x: 700 }}
-          />
-        ) : (
-          <Table rowKey="id" columns={caseColumns} dataSource={datasets} scroll={{ x: 800 }} />
-        )}
-      </Card>
+      </Modal>
+      {repository ? <CatalogPanel title="共享仓库" placeholder="输入组织名或仓库名" rows={state.case_assets?.repositories ?? []}
+        searchable={row => row.repo + ' ' + row.slug}>
+        {rows => <Table rowKey="slug" columns={repoColumns} dataSource={rows} scroll={{ x: 700 }} />}
+      </CatalogPanel> : <CatalogPanel title="案例集目录" placeholder="输入案例集名称或编号" rows={datasets} searchable={row => [row.name, row.id].join(' ')}
+        category={{ label: '案例类型', value: row => row.suite }}>
+        {rows => <Table rowKey={row => row.suiteId + ':' + row.id} columns={caseColumns} dataSource={rows} scroll={{ x: 800 }} />}
+      </CatalogPanel>}
+      <RepositoryVersions versionView={versionView} close={() => setVersionView(undefined)} />
       <Modal
         open={!!editing}
         title="修改案例集名称"
@@ -498,4 +484,14 @@ function ImportFeedback({
       <ErrorAlert error={error} />
     </Space>
   );
+}
+
+function RepositoryVersions({ versionView, close }: { versionView?: Repository; close: () => void }) {
+  return <Modal open={!!versionView} title={'仓库版本 · ' + (versionView?.repo ?? '')} footer={null} onCancel={close} width={800}>
+        <Table rowKey="sha256" dataSource={versionView?.versions} columns={[
+          { title: '内容 SHA-256', dataIndex: 'sha256', render: (hash: string) => <Typography.Text code copyable>{hash}</Typography.Text> },
+          { title: '大小', dataIndex: 'size', render: (size: number) => (size / 1024 ** 2).toFixed(2) + ' MiB' },
+          { title: '版本', render: (_, row) => row.current ? '当前' : '历史' },
+        ]} />
+      </Modal>;
 }

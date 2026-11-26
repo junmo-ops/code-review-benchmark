@@ -8,7 +8,8 @@ def guard(dashboard, request):
         raise ValueError('集群运行期间暂不支持此管理操作；避免清理其他实例正在使用的资源')
 
 
-def export_root(dashboard, key):
+def export_file(dashboard, key):
     if getattr(dashboard, 'cluster_mode', False):
-        return dashboard.materialize(key)
-    return dashboard.run_dir(key)
+        return dashboard.export_file(key)
+    root = dashboard.run_dir(key)
+    return root.with_name(root.name + '-results.tar.gz')

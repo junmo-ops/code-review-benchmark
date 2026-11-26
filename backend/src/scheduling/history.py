@@ -2,14 +2,17 @@
 import hashlib
 import json
 from pathlib import Path
+import re
 import tarfile
 import tempfile
 
+from application.files import now
 from deployment.run_storage import RunDataStorage
-from runner.evidence import evidence_files
+from runner.evidence import classify_report_artifacts, evidence_files
 from runner.runtime import data_root
 from webui.service import Dashboard, ROOT
 from .artifacts import safe_path
+from .contracts import decode
 from .web_state import WebState
 
 RUN_PREFIX = 'history/'
@@ -23,6 +26,11 @@ def is_history(key):
 def _backup_digest(storage, name, files):
     payload = json.dumps([storage.bucket, storage.prefix, name, files], sort_keys=True)
     return hashlib.sha256(payload.encode()).hexdigest()
+
+
+def _view(record):
+    view = record['view']
+    return dict(view, artifacts=classify_report_artifacts(view.get('artifacts', [])))
 
 
 def package_run(folder):
@@ -44,7 +52,7 @@ class RunHistory:
         self.cache = data_root(root) / 'history-cache'
 
     def views(self):
-        return [row['value']['view'] for row in self.state.listing(STATE_PREFIX)]
+        return [_view(row['value']) for row in self.state.listing(STATE_PREFIX) if 'view' in row['value']]
 
     def _record(self, key):
         row = self.state.get(STATE_PREFIX + key.removeprefix(RUN_PREFIX))
@@ -52,15 +60,36 @@ class RunHistory:
 
     def detail(self, key):
         record = self._record(key)
-        if not record:
+        if not record or 'view' not in record:
             return None
         from .rescore import blocked_reason
-        view = record['view']
-        return dict(view, compatibility_warning=None, rescore_blocked_reason=blocked_reason(view))
+        view = _view(record)
+        return dict(view, compatibility_warning=None, rescore_blocked_reason=blocked_reason(view),
+                    delete_revision=record['digest'])
+
+    def delete_run(self, key, expected, actor):
+        name = key.removeprefix(RUN_PREFIX)
+        if not RunDataStorage._safe_group('runs/' + name):
+            raise ValueError('历史测评编号无效')
+        state_key = STATE_PREFIX + name
+        queue = self.state.queue
+        with queue._locked() as (db, _):
+            db.execute('SELECT value,revision FROM bench_web_state WHERE scope=%s AND name=%s', (queue.scope, state_key))
+            row = db.fetchone()
+            if not row:
+                return False
+            record = decode(row['value'])
+            if 'view' not in record:
+                return False
+            if record['digest'] != expected:
+                raise ValueError('历史测评已更新，请刷新后重新确认删除')
+            self.state._put(db, state_key, dict(deleted_at=now(), deleted_by=actor), row['revision'])
+        return True
 
     def preview(self, storage):
-        seen = {row['name'].removeprefix(STATE_PREFIX) for row in self.state.listing(STATE_PREFIX)}
-        return [(name, name in seen) for name in storage.backup_runs()]
+        seen = {row['name'].removeprefix(STATE_PREFIX): '已删除' if 'view' not in row['value'] else '已导入'
+                for row in self.state.listing(STATE_PREFIX)}
+        return [(name, seen.get(name, '待导入')) for name in storage.backup_runs()]
 
     def _reader(self, directory):
         reader = Dashboard(self.root, load_jobs=False)
@@ -98,19 +127,32 @@ class RunHistory:
                     raise
         return directory
 
-    def _materialized(self, key):
+    def source_record(self, key):
         record = self._record(key)
-        if not record:
+        if not record or 'view' not in record:
             raise ValueError('找不到这条历史批次')
+        name = key.removeprefix(RUN_PREFIX)
+        if (record.get('name') != name or not RunDataStorage._safe_group('runs/' + name)
+                or not re.fullmatch(r'[0-9a-f]{64}', str(record.get('digest', '')))):
+            raise ValueError('历史批次来源无效')
+        return record
+
+    def source_files(self, record):
+        storage = RunDataStorage(self.root, prefix=record['prefix'])
+        if storage.bucket != record['bucket']:
+            raise ValueError('当前 COS 桶与该历史批次的来源不同')
+        name = record['name']
+        files = storage.backup_files(name)
+        if _backup_digest(storage, name, files) != record['digest']:
+            raise ValueError('旧备份清单已经变化，请核对原备份')
+        return storage, files
+
+    def _materialized(self, key):
+        record = self.source_record(key)
         name, digest = record['name'], record['digest']
         directory = self.cache / digest
         if not directory.is_dir():
-            storage = RunDataStorage(self.root, prefix=record['prefix'])
-            if storage.bucket != record['bucket']:
-                raise ValueError('当前 COS 桶与该历史批次的来源不同')
-            files = storage.backup_files(name)
-            if _backup_digest(storage, name, files) != digest:
-                raise ValueError('旧备份清单已经变化，请核对原备份')
+            storage, files = self.source_files(record)
             directory = self._restore(storage, name, files, digest)
         return directory, name
 
@@ -161,9 +203,9 @@ def migrate(*, scope, apply, batch, source_prefix):
     history = RunHistory(CaseQueue(Database.from_config(), scope))
     storage = RunDataStorage(prefix=source_prefix)
     candidates = [(name, saved) for name, saved in history.preview(storage) if batch is None or name == batch]
-    pending = [name for name, saved in candidates if not saved]
-    for name, saved in candidates:
-        print(f'  {"已导入" if saved else "待导入"}  {name}', flush=True)
+    pending = [name for name, status in candidates if status == '待导入']
+    for name, status in candidates:
+        print(f'  {status}  {name}', flush=True)
     print(f'{scope} 共找到 {len(candidates)} 条旧批次，剩余 {len(pending)} 条待导入。', flush=True)
     if not candidates:
         raise ValueError(f'当前 COS 桶的 {storage.manifest_prefix}runs/ 下没有符合条件的旧批次')

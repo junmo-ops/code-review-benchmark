@@ -4,6 +4,8 @@ import uuid
 from .contracts import decode, encode
 
 KEY = 'cos-maintenance'
+OPERATION = 'cos-operation'
+CLEANUP_JOB = 'cos-cleanup-job'
 
 
 def active(db, scope):
@@ -38,42 +40,49 @@ def writer(queue, kind):
 
 def status(queue):
     with queue._locked() as (db, _):
-        enabled = active(db, queue.scope)
-        db.execute("SELECT COUNT(*) AS n FROM bench_web_state WHERE scope=%s AND name LIKE 'cos-writer-%%'", (queue.scope,))
-        writers = db.fetchone()['n']
-        db.execute("SELECT COUNT(*) AS n FROM bench_scheduler_tasks WHERE scope=%s AND status IN ('running','cancelling')", (queue.scope,))
-        tasks = db.fetchone()['n']
+        return _status(db, queue.scope)
+
+
+def _status(db, scope):
+    enabled = active(db, scope)
+    db.execute("SELECT COUNT(*) AS n FROM bench_web_state WHERE scope=%s AND name LIKE 'cos-writer-%%'", (scope,))
+    writers = db.fetchone()['n']
+    db.execute("SELECT COUNT(*) AS n FROM bench_scheduler_tasks WHERE scope=%s AND status IN ('running','cancelling')", (scope,))
+    tasks = db.fetchone()['n']
     return {'active': enabled, 'writers': writers, 'tasks': tasks, 'ready': enabled and not writers and not tasks}
 
 
 def change(queue, enabled):
     with queue._locked() as (db, _):
-        db.execute('SELECT name FROM bench_web_state WHERE scope=%s AND name=%s', (queue.scope, 'cos-operation'))
+        db.execute('SELECT name FROM bench_web_state WHERE scope=%s AND name=%s', (queue.scope, OPERATION))
         if db.fetchone():
             raise ValueError('扫描或删除尚未结束，不能切换维护状态')
         db.execute('INSERT INTO bench_web_state(scope,name,value,revision) VALUES(%s,%s,%s,1) '
                    'ON DUPLICATE KEY UPDATE value=VALUES(value),revision=revision+1',
                    (queue.scope, KEY, encode({'active': enabled})))
-        db.execute('DELETE FROM bench_web_state WHERE scope=%s AND name=%s', (queue.scope, 'cos-preview'))
+        db.execute('DELETE FROM bench_web_state WHERE scope=%s AND name IN (%s,%s)',
+                   (queue.scope, 'cos-preview', CLEANUP_JOB))
     return status(queue)
+
+
+def acquire_operation(db, scope):
+    if not _status(db, scope)['ready']:
+        raise ValueError('请先进入维护状态，并等待在途操作和任务结束')
+    db.execute('SELECT name FROM bench_web_state WHERE scope=%s AND name=%s', (scope, OPERATION))
+    if db.fetchone():
+        raise ValueError('已有扫描或删除正在执行')
+    db.execute('INSERT INTO bench_web_state(scope,name,value,revision) VALUES(%s,%s,%s,1)',
+               (scope, OPERATION, '{}'))
 
 
 @contextmanager
 def operation(queue):
-    if not status(queue)['ready']:
-        raise ValueError('请先进入维护状态，并等待在途操作和任务结束')
     with queue._locked() as (db, _):
-        if not active(db, queue.scope):
-            raise ValueError('维护状态已退出')
-        db.execute('SELECT name FROM bench_web_state WHERE scope=%s AND name=%s', (queue.scope, 'cos-operation'))
-        if db.fetchone():
-            raise ValueError('已有扫描或删除正在执行')
-        db.execute('INSERT INTO bench_web_state(scope,name,value,revision) VALUES(%s,%s,%s,1)',
-                   (queue.scope, 'cos-operation', '{}'))
+        acquire_operation(db, queue.scope)
     try:
         yield
     finally:
-        release(queue, 'cos-operation')
+        release(queue, OPERATION)
 
 
 def install(app, dashboard):

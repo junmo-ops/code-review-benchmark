@@ -9,7 +9,8 @@ import sys
 import signal
 import threading
 import time
-from http.server import ThreadingHTTPServer
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / 'backend/src'), str(ROOT)]
@@ -95,6 +96,18 @@ def cgroup_limit():
     return None
 
 
+def serve_git(stack, data):
+    saved = data / 'fixtures/git-url.txt'
+    port = int(saved.read_text().rsplit(':', 1)[1]) if saved.is_file() else 0
+    files = partial(SimpleHTTPRequestHandler, directory=str(data / 'fixtures/git-http'))
+    server = stack.enter_context(ThreadingHTTPServer(('127.0.0.1', port), files))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    stack.callback(server.shutdown)
+    origin = f'http://127.0.0.1:{server.server_port}'
+    os.environ['BENCH_GIT_BASE_URL'] = origin + '/original'
+    saved.write_text(origin)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--data', required=True)
@@ -120,6 +133,7 @@ def main():
         create(data)
     from skill_storage_fixture import enable as enable_skill_storage
     enable_skill_storage(stack, data, ROOT)
+    serve_git(stack, data)
     from webui.server import handler_for
     app = make_dashboard()
     stop = threading.Event()

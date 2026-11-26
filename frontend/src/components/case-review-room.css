@@ -1,0 +1,195 @@
+.cr-room {
+  color: var(--bench-text);
+}
+.cr-room header,
+.cr-room-context {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin: 16px 0 12px;
+}
+.cr-room h2 {
+  font-size: 18px;
+  margin: 0 0 3px;
+}
+.cr-room small,
+.cr-room-hint,
+.cr-room-file {
+  color: var(--bench-secondary);
+}
+.cr-room-grid {
+  display: grid;
+  grid-template-columns: minmax(195px, 0.8fr) minmax(670px, 3.35fr);
+  align-items: start;
+  gap: 14px;
+}
+.cr-room-cols {
+  display: grid;
+  grid-template-columns: minmax(430px, 2.35fr) minmax(220px, 1fr);
+  align-items: start;
+  gap: 14px;
+}
+.cr-room-panel {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--bench-split);
+  background: var(--bench-container);
+  border-radius: 5px;
+}
+.cr-room-panel h3 {
+  font-size: 15px;
+  padding: 12px 14px;
+  margin: 0;
+  border-bottom: 1px solid var(--bench-split);
+}
+.cr-room-panel h4 {
+  font-size: 14px;
+  margin: 14px 0 6px;
+}
+.cr-room-panel p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.cr-room-index button,
+.cr-room-refs button {
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  background: transparent;
+  font: inherit;
+}
+.cr-room-index button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  width: 100%;
+  padding: 8px 12px;
+  border-left: 3px solid transparent;
+}
+.cr-room-index button:hover,
+.cr-room-refs button:hover {
+  background: var(--bench-fill);
+}
+.cr-room-index [aria-current='true'],
+.cr-room-refs [aria-pressed='true'] {
+  color: var(--bench-primary);
+  background: var(--bench-selected, var(--bench-fill));
+}
+.cr-room-index [aria-current='true'] {
+  border-left-color: var(--bench-primary);
+}
+.cr-room-index div {
+  min-width: 0;
+}
+.cr-room-index small,
+.cr-room-index b {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cr-room-index b {
+  font-size: 13px;
+}
+.cr-room-pager,
+.cr-room-refs {
+  padding: 9px 14px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.cr-room-pager {
+  border-top: 1px solid var(--bench-split);
+}
+.cr-room-context {
+  margin: 0 0 10px;
+  overflow-wrap: anywhere;
+}
+.cr-room-main {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.cr-room-verdict,
+.cr-room-hint,
+.cr-room-file {
+  padding: 10px 14px;
+}
+.cr-room-file {
+  background: var(--bench-fill);
+  font:
+    13px/1.5 ui-monospace,
+    monospace;
+  overflow-wrap: anywhere;
+}
+.cr-room-lines {
+  overflow: auto;
+}
+.cr-room-line {
+  display: grid;
+  grid-template-columns: 40px 40px 22px 1fr;
+  min-width: max-content;
+  font:
+    13px/1.85 ui-monospace,
+    monospace;
+}
+.cr-room-line span {
+  text-align: center;
+  color: var(--bench-secondary);
+}
+.cr-room-line code {
+  white-space: pre;
+}
+.cr-room-line.added {
+  background: rgba(46, 168, 83, 0.14);
+}
+.cr-room-line.removed {
+  background: rgba(225, 76, 87, 0.14);
+}
+.cr-room-line[data-selected] {
+  box-shadow: inset 3px 0 var(--bench-primary);
+  font-weight: 650;
+}
+.cr-room-wide {
+  grid-column: 1 / -1;
+  padding: 20px;
+}
+.cr-room-grid > .cr-room-wide {
+  grid-column: 2;
+}
+.cr-room-refs {
+  max-height: 132px;
+  overflow: auto;
+}
+.cr-room-refs button {
+  border-radius: 4px;
+  padding: 3px 9px;
+}
+.cr-room-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  margin: 0 12px 12px;
+  border: 1px solid var(--bench-split);
+}
+.cr-room-pair section {
+  padding: 2px 12px;
+  min-width: 0;
+}
+.cr-room-pair section + section {
+  border-left: 1px solid var(--bench-split);
+}
+.cr-room-pair small {
+  overflow-wrap: anywhere;
+}
+.cr-room-count {
+  border-top: 1px solid var(--bench-split);
+  display: flex;
+  justify-content: space-between;
+  padding: 7px 0;
+}
+.cr-room-index button > small {
+  flex: 0 0 3ch;
+  font-variant-numeric: tabular-nums;
+}

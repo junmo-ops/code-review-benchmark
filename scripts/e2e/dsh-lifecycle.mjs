@@ -42,12 +42,12 @@ export async function createFullBatch(page, mode, version) {
     await chooseSkill(page, version.id.slice(0, 12));
     assert.equal(await memberCount(page), 1);
   } else {
-    await chooseSkill(page, '不加载 Skill（基线）');
+    await chooseSkill(page, '基线（不加载 Skill）');
     assert.equal(await memberCount(page), 0);
   }
   await select(page, '评分方法', '案例集原始评分');
   const response = page.waitForResponse((reply) => reply.url().endsWith('/api/jobs') && reply.request().method() === 'POST');
-  await page.getByRole('button', { name: '创建并开始', exact: true }).click();
+  await page.getByRole('button', { name: '创建并启动', exact: true }).click();
   const reply = await response;
   const created = await reply.json();
   assert.equal(reply.status(), 202, JSON.stringify(created));
@@ -140,8 +140,10 @@ export async function dshLifecycle({ page, fixtures }) {
     const report = await api(page, `/api/artifact?key=${created.key}&path=report.zh-CN.md`, undefined, 'GET');
     assert.match(report.text, /完整答卷 50\/50/);
     assert.match(report.text, /实际评分 50\/50/);
-    await page.goto(`/?run=${created.key}&tab=overview`);
-    await page.getByText('50/50 份完整答卷已保存', { exact: true }).waitFor();
+    await page.goto(`/runs/detail?run=${created.key}&tab=overview`);
+    const answers = page.locator('.ant-statistic').filter({ has: page.getByText('完整答卷', { exact: true }) });
+    await answers.getByText('50', { exact: true }).waitFor();
+    await answers.getByText('/ 50', { exact: true }).waitFor();
     await page.screenshot({ path: resolve(fixtures, `../../dsh-50-${mode}.png`), fullPage: true });
     evidence.batches.push({ mode, key: created.key, samples, ...records });
     await writeFile(resolve(fixtures, '../../dsh-50-lifecycle.json'), JSON.stringify(evidence, null, 2));

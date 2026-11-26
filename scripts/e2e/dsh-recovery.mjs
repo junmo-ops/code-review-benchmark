@@ -51,11 +51,12 @@ async function waitFile(path) {
 }
 
 async function recoverInBrowser(page, evidence) {
-  await page.goto(`/?run=${evidence.created.key}&tab=overview`);
+  await page.goto(`/runs/detail?run=${evidence.created.key}&tab=overview`);
   await page.getByText('分步执行、恢复与导出', { exact: true }).click();
   await select(page, '执行范围', 'scale-000');
   const response = page.waitForResponse((reply) => reply.url().endsWith('/api/jobs') && reply.request().method() === 'POST');
   await page.getByRole('button', { name: '从已有输出恢复结果', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: '开始执行', exact: true }).click();
   const created = await (await response).json();
   await waitState(page, (s) => job(s, created.job_id)?.status === 'succeeded', 'DSH 零调用恢复');
   assert.equal(await readFile(join(evidence.root, 'results/scale-000.json'), 'utf8'), evidence.saved);

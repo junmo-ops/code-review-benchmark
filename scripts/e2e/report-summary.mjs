@@ -57,7 +57,7 @@ export async function reportSummaryScenario({ page }) {
   };
   await page.route('**/api/artifact?*', handler);
   try {
-    await page.goto(`/?run=${run.key}&tab=report`);
+    await page.goto(`/runs/detail?run=${run.key}&tab=report`);
     const article = page.locator('.markdown');
     await article.getByText('耗时与 Token', { exact: true }).waitFor();
     assert.match(await article.innerText(), /1,200（1\/2 例）/);

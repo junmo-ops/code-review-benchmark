@@ -1,4 +1,3 @@
-import { Link } from 'react-router-dom';
 import { useState } from 'react';
 import { Alert, Button, Card, Input, Popconfirm, Progress, Space, Table, Tag, Typography, Upload } from 'antd';
 import { InboxOutlined } from '@ant-design/icons';
@@ -52,8 +51,7 @@ export function ZipTool() {
     setProgress(undefined);
   });
   return <>
-    <Link to="/tools">← 返回工具箱</Link>
-    <Heading title="仓库 ZIP 工具" description="上传 ZIP → 整理历史 → 下载 ZIP。仅处理文件，不导入测评平台。" />
+    <Heading title="仓库 ZIP 工具" description="将含完整 .git 目录的仓库 ZIP 整理为可移交的仓库包。" />
     <ErrorAlert error={error ?? action.error} />
     <Card title="上传并处理" className="section-gap">
       <Space direction="vertical" className="full-width" size="middle">
@@ -69,7 +67,7 @@ export function ZipTool() {
         <Button type="primary" loading={action.busy} disabled={!files.length || readonly} onClick={() => void submit()}>上传并处理</Button>
         {progress && <div><Typography.Text>{progress.name} · {action.busy ? '正在上传' : '上传暂停，可重新选择文件续传'}</Typography.Text><Progress percent={progress.percent} /></div>}
         <Alert type="info" showIcon message="处理记录刷新后仍可查看；上传中断时，重新选择同一 ZIP 可续传。"
-          description={`文件保留 ${data?.limits.retention_hours ?? 24} 小时，可随时下载后清理。文件仅存于当前服务临时目录，容器重建可能丢失，请及时下载。`} />
+          description={`文件保留 ${data?.limits.retention_hours ?? 24} 小时，可随时下载后清理。${state.cluster_mode ? '集群按任务记录提供下载。' : '文件存于当前服务临时目录，请及时下载。'}`} />
       </Space>
     </Card>
     <Table<ZipTask> rowKey="id" dataSource={data?.tasks} loading={!data && !error} scroll={{ x: 950 }} columns={[

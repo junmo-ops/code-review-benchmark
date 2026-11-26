@@ -38,30 +38,47 @@ async function reopenCreate({ page }) {
     assert.equal(new URL(page.url()).searchParams.has('run'), false, '旧请求抢走了当前操作焦点');
   } finally { held.release(); await page.unroute('**/api/jobs'); }
 }
-async function experimentReopen({ page }) {
-  await page.goto('/models');
-  await page.getByRole('menuitem', { name: /多模型实验/ }).click();
-  await page.waitForURL('**/experiments');
-  const received = gate(), held = gate();
-  await page.route('**/api/comparisons', async (route) => {
-    received.release(); await held.promise;
-    await route.fulfill({ status: 202, json: { key: 'compare-e2e-delayed', job_id: 'e2e-delayed' } }).catch(() => {});
+async function historicalReportBack({ page }) {
+  const received = gate(), held = gate(), finished = gate();
+  const key = 'compare-e2e-history';
+  const experiment = { key, name: '历史回归实验', status: 'complete', suite: 'aacr',
+    report: { groups: [], case_count: 0, common_cases: [] } };
+  const summaryPath = '**/api/state?view=summary';
+  const detailPath = '**/api/experiment?key=' + key;
+  const artifactPath = '**/api/artifact?key=' + key + '&path=report.zh-CN.md';
+  await page.route(summaryPath, async route => {
+    const response = await route.fetch();
+    const snapshot = await response.json();
+    await route.fulfill({ response, json: { ...snapshot, comparisons: [...snapshot.comparisons, experiment] } });
+  });
+  await page.route(detailPath, route => route.fulfill({ json: { experiment } }));
+  await page.route(artifactPath, async route => {
+    received.release();
+    await held.promise;
+    try {
+      await route.fulfill({ json: { text: '历史报告延迟响应', truncated: false } });
+    } catch {
+      // 离开详情会中止仍在读取的报告。
+    } finally { finished.release(); }
   });
   try {
-    await page.getByRole('button', { name: '创建实验', exact: true }).click();
-    await select(page, '案例集', 'AACR');
-    await select(page, '案例范围', '浏览器回归案例');
-    await page.getByRole('checkbox', { name: /回归-success/ }).check();
-    await page.getByRole('checkbox', { name: /回归-partial/ }).check();
-    await page.getByRole('button', { name: '创建并运行', exact: true }).click();
+    await page.goto('/experiments');
+    const link = page.getByRole('button', { name: experiment.name, exact: true });
+    await link.click();
     await received.promise;
     await page.goBack();
-    await page.waitForURL('**/models');
-    const response = page.waitForResponse((r) => r.url().endsWith('/api/comparisons'));
-    held.release(); await response; await delay(500);
-    assert.equal(new URL(page.url()).pathname, '/models', '旧实验响应将用户拉回已离开的页面');
+    await page.waitForURL('**/experiments');
+    held.release();
+    await finished.promise;
+    await link.waitFor();
+    assert.equal(await page.getByText('历史报告延迟响应', { exact: true }).count(), 0);
     assert.equal(await page.getByRole('dialog').count(), 0);
-  } finally { held.release(); await page.unroute('**/api/comparisons'); }
+    await link.click();
+    await page.getByText('历史报告延迟响应', { exact: true }).waitFor();
+  } finally {
+    held.release();
+    for (const path of [artifactPath, detailPath, summaryPath]) await page.unroute(path);
+  }
 }
 async function savedRun(page, name) {
   await page.goto('/');
@@ -74,7 +91,7 @@ async function savedRun(page, name) {
 }
 async function closeDuringCheck({ page }) {
   await savedRun(page, '检查准备时关闭详情');
-  await page.getByRole('tab', { name: '概览与案例', exact: true }).click();
+  await page.getByRole('tab', { name: '概览', exact: true }).click();
   await page.getByText('分步执行、恢复与导出', { exact: true }).click();
   const received = gate(), held = gate();
   await page.route('**/api/jobs', async (route) => {
@@ -100,7 +117,7 @@ async function saveThenSingleCase({ page, fixtures }) {
   const created = await (await reply).json();
   await waitState(page, (s) => job(s, created.job_id)?.status === 'succeeded', '仅保存配置');
   await page.reload();
-  await page.getByRole('tab', { name: '概览与案例', exact: true }).click();
+  await page.getByRole('tab', { name: '概览', exact: true }).click();
   await page.getByText('分步执行、恢复与导出', { exact: true }).click();
   await select(page, '执行范围', 'demo-ok');
   await page.getByRole('button', { name: /检\s*视/ }).click();
@@ -112,7 +129,7 @@ async function saveThenSingleCase({ page, fixtures }) {
   assert.equal(snapshot.runs.find((r) => r.key === created.key).completed, 1);
   assert.equal(snapshot.runs.find((r) => r.key === created.key).metrics?.f1, undefined);
   await page.reload();
-  await page.getByRole('tab', { name: '概览与案例', exact: true }).click();
+  await page.getByRole('tab', { name: '概览', exact: true }).click();
   await page.getByRole('button', { name: '评分已有答卷', exact: true }).click();
   await page.getByRole('dialog').last().getByText(/所有完整答卷/).waitFor();
   const scoring = page.waitForResponse((r) => r.url().endsWith('/api/jobs') && r.request().method() === 'POST');
@@ -130,7 +147,7 @@ async function saveThenSingleCase({ page, fixtures }) {
   await page.getByRole('tab', { name: '中文报告', exact: true }).click();
   await page.getByText(/模拟裁判结果/).waitFor();
   const report = page.waitForEvent('download');
-  await page.getByRole('button', { name: '保存文件', exact: true }).click();
+  await page.getByRole('button', { name: '下载完整报告', exact: true }).click();
   assert.match(await readFile(await (await report).path(), 'utf8'), /模拟裁判结果/);
 }
 async function rejectedCreateRetry({ page }) {
@@ -192,7 +209,7 @@ async function unknownCreation({ page }) {
 export const journeys = [
   ['create-close-reopen-slow-response', reopenCreate],
   ['run-check-close-slow-response', closeDuringCheck],
-  ['experiment-submit-browser-back', experimentReopen],
+  ['historical-report-browser-back', historicalReportBack],
   ['save-config-single-case-score-download', saveThenSingleCase],
   ['create-failure-keeps-draft-retry', rejectedCreateRetry],
   ['create-accepted-response-lost', lostCreateResponse],

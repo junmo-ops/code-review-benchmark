@@ -9,9 +9,36 @@ import uuid
 
 from application.files import now, read, save
 from suites.registry import SUITES
+from . import retention
+from .contracts import decode, identifier
 from .history import is_history
 
 RUNTIME = 'history_rescore_v1'
+RESUME_FILES = {'evaluation-config.json', 'evaluation-scope.json',
+                'evaluation-resume.json', 'judge-requests.json'}
+
+
+def resume_snapshot(row):
+    if not row or row['status'] != 'failed':
+        return None
+    plan = decode(row['plan'])
+    spec = plan['spec']
+    if not plan.get('history_source') or spec['suite'] != 'aacr' or spec['evaluator'] != 'original':
+        return None
+    return (decode(row['result']) or {}).get('snapshot')
+
+
+def resume(app, request):
+    key = identifier(request.get('key'))
+    app.sync()
+    row = app.records.get(key)
+    snapshot = resume_snapshot(row)
+    if not snapshot:
+        raise ValueError('仅能续评已有保存进度且执行失败的 AACR 原始评分批次')
+    if not RESUME_FILES.issubset(app.store.manifest(snapshot)):
+        raise ValueError('这次失败未留下完整的续评记录，无法接着评分')
+    job = app.queue.resume_rescore(key, row['aggregate_id'], snapshot)
+    return dict(job_id=job['id'], key=key)
 
 
 def blocked_reason(view):
@@ -137,7 +164,7 @@ def submit(app, request):
     job = dict(key=name, id=uuid.uuid4().hex, action='rescore', profile=profile, created_at=created,
                display_name=(view.get('display_name') or view['name']).removesuffix(' · 新评分') + ' · 新评分')
     spec = {key: view[key] for key in ('suite', 'reviewer', 'evaluator')}
-    prepared = dict(snapshot=snapshot, summary=summary, runtime_key=RUNTIME)
+    prepared = dict(snapshot=snapshot, summary=summary, runtime_key=retention.PREFIX + RUNTIME)
     app.queue.create_rescore(job, spec, prepared, app.cluster['pool'], view['key'])
     return dict(job_id=job['id'], key=name)
 
@@ -173,7 +200,8 @@ def score(run):
     original = target.read_text(encoding='utf-8')
     if not original.startswith(note):
         target.write_text(note + original, encoding='utf-8')
-    package_run(run)
+    if os.environ.get('BENCH_RETAINED_STAGE') != 'rescore':
+        package_run(run)
 
 
 if __name__ == '__main__':

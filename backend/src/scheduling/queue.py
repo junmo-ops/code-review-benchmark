@@ -7,6 +7,7 @@ Execution and artifact I/O must happen outside these transactions.
 from contextlib import contextmanager
 import hashlib
 import uuid
+from . import retention
 from .contracts import Lease, LeaseLost, decode, encode, identifier, positive, task_identity
 
 
@@ -184,6 +185,13 @@ class CaseQueue:
             db.execute('UPDATE bench_scheduler_attempts SET status=%s,result=%s,ended_at=UTC_TIMESTAMP(6) '
                        'WHERE scope=%s AND task_id=%s AND generation=%s',
                        (status, text, self.scope, lease.task_id, lease.generation))
+            if record.get('retention') == retention.FORMAT:
+                # The terminal snapshot contains all remaining recovery inputs.
+                db.execute('UPDATE bench_scheduler_tasks SET checkpoint=NULL WHERE scope=%s AND task_id=%s',
+                           (self.scope, lease.task_id))
+                db.execute('UPDATE bench_scheduler_attempts SET checkpoint=NULL '
+                           'WHERE scope=%s AND task_id=%s AND generation=%s',
+                           (self.scope, lease.task_id, lease.generation))
             self._after_finish(db, lease)
 
     def _after_finish(self, db, lease):

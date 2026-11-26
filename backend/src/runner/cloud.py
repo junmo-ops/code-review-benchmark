@@ -202,7 +202,7 @@ def init_run(args, run):
         reviewer.company.freeze(remote, cfg)
     if reviewer_id=='cline_skill':
         cfg.update(process_timeout_policy='whole_case_timeout_plus_20_seconds',repository_mode='head_snapshot_plus_merge_base_diff',pilot_only=True)
-    if reviewer_id == 'dsh_skill':
+    if reviewer_id in {'dsh_skill', 'ocr'}:
         reviewer.freeze(args, cfg, run)
     (run/'dataset.jsonl').write_bytes(dataset.read_bytes())
     save(run/'run-config.json',cfg)

@@ -14,6 +14,8 @@ def submit_named(app,data,comparison=False):
     if not isinstance(data,dict):raise ValueError('请求必须是对象')
     label=title(data.get('display_name'))
     if comparison:
+        from webui.reviewer_catalog import require_enabled
+        require_enabled(app, data.get('suite'), 'lcr')
         from comparison.service import create
         result=create(app,data)
     else:

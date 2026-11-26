@@ -1,5 +1,6 @@
 """Validate ordinary batch creation before enqueueing any work or saving credentials."""
 import os
+import platform
 
 LIMIT_ERRORS = {
     'timeout_minutes': '超时或输出上限不在允许范围内',
@@ -40,12 +41,13 @@ def _skill_versions(request):
     return listing
 
 
-def _reviewer(request, suite):
+def _reviewer(dashboard, request, suite):
+    from .reviewer_catalog import require_enabled
     reviewer = request.get('reviewer', 'lcr')
-    choices = {'mcr': {'lcr', 'llm_direct'}, 'ccrab': {'lcr'},
-               'aacr': {'lcr', 'server_agent', 'cline_skill', 'dsh_skill'}}
-    if reviewer not in choices.get(suite, {'lcr', 'server_agent', 'cline_skill'}):
-        raise ValueError('该案例集不支持所选检视对象')
+    require_enabled(dashboard, suite, reviewer)
+    if reviewer == 'ocr':
+        from reviewers.ocr import tool_identity
+        tool_identity()
     if reviewer == 'cline_skill' and (suite != 'aacr' or request['dataset'] != 'pilot1.jsonl'):
         raise ValueError('Cline + Skill 当前仅开放 AACR 单例试跑')
     if reviewer == 'server_agent':
@@ -112,7 +114,10 @@ def prepare(dashboard, request, profile):
     key = (suite + '/' if suite in {'mcr', 'ccrab'} else '') + run_id
     if dashboard.run_dir(key).exists():
         raise ValueError('批次名已存在，请使用新名称')
-    reviewer = _reviewer(request, suite)
+    reviewer = _reviewer(dashboard, request, suite)
+    if reviewer == 'lcr' and platform.system() in {'Windows', 'Darwin'} and not getattr(dashboard, 'cluster_mode', False):
+        from reviewers.lcr.adapter import tool_identity
+        tool_identity()
     evaluator = _scoring(dashboard, request, suite, profile)
     role_config = None
     if 'review_profile' in request:

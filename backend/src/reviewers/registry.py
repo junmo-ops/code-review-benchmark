@@ -3,6 +3,7 @@ from importlib import import_module
 import platform
 
 REVIEWERS = {
+    "ocr": "reviewers.ocr",
     "lcr": "reviewers.lcr.adapter",
     "server_agent": "reviewers.server_agent.adapter",
     "cline_skill": "reviewers.cline_skill.adapter",

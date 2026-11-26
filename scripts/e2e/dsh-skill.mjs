@@ -4,35 +4,18 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { api, job, select, upload, waitState } from './helpers.mjs';
 
-// T04 新契约：创建对话框用一个「Skill 选择」多选覆盖三态 —— 0 个成员（基线）/ 1 个
-// 成员（单 Skill）/ ≥2 个成员（Skill 组合）。该 Form.Item 只有 label 没有 name，
-// antd 不会给控件绑 id，getByLabel 定位不到，一律按「label 文本所在 .ant-form-item
-// 内的 .ant-select」作用域操作（antd v5.27 的 DOM 结构，浏览器端实跑时复核）。
-const SKILL_FIELD_LABEL = 'Skill 选择';
-const BASELINE_OPTION = '不加载 Skill（基线）';
-
-// —— 多选控件定位与交互 -------------------------------------------------------
+const BASELINE_OPTION = '基线（不加载 Skill）';
 
 export function skillField(page) {
-  // label 带 required 星号（antd 把 * 渲染进 label 文本），用 .ant-form-item-label 的
-  // hasText 子串匹配做作用域，避免 getByText exact 命中不到带前缀的 label。
-  return page.locator('.ant-form-item')
-    .filter({ has: page.locator('.ant-form-item-label').filter({ hasText: SKILL_FIELD_LABEL }) })
-    .locator('.ant-select');
+  return page.getByRole('group', { name: 'Skill 版本', exact: true });
 }
 
 export async function chooseSkill(page, text) {
-  const field = skillField(page);
-  const open = await field.evaluate((element) => element.classList.contains('ant-select-open'));
-  if (open) await field.locator('.ant-select-selector').click(); // 多选下拉不会自动收起
-  await field.locator('.ant-select-selector').click();
-  await page.locator('.ant-select-dropdown:visible .ant-select-item-option-content')
-    .filter({ hasText: text }).first().click();
+  await skillField(page).getByRole('checkbox', { name: text }).check();
 }
 
 export async function selectedSkillLabels(page) {
-  return (await skillField(page).locator('.ant-select-selection-item-content').allTextContents())
-    .map((text) => text.trim()).filter(Boolean);
+  return (await skillField(page).locator('label:has(input:checked)').allTextContents()).map(text => text.trim());
 }
 
 export async function memberCount(page) {
@@ -244,7 +227,7 @@ async function singleRun(page, fixtures, scoring, version, evidence) {
   const report = await api(page, `/api/artifact?key=${created.key}&path=report.zh-CN.md`, undefined, 'GET');
   assert.ok(report.text.includes(version.id));
   assert.ok(report.text.includes('单次模型输出上限 32768 tokens'));
-  await page.goto(`/?run=${created.key}&tab=report`);
+  await page.goto(`/runs/detail?run=${created.key}&tab=report`);
   await page.getByText(version.id, { exact: false }).first().waitFor();
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: '下载完整报告', exact: true }).click();
@@ -281,7 +264,7 @@ async function comboPositive(page, fixtures, members, evidence) {
   assert.match(report.text, /Skill 组合（2 个成员：[^）]+）；组合摘要 [0-9a-f]{64}/);
   assert.match(report.text, /完整加载已核验（2\/2）：candidate-skill-1［explicit_injection］/);
   assert.ok(report.text.includes(cfg.skill_combination_digest));
-  await page.goto(`/?run=${created.key}&tab=report`);
+  await page.goto(`/runs/detail?run=${created.key}&tab=report`);
   await page.getByText('Skill 组合（2 个成员', { exact: false }).first().waitFor();
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: '下载完整报告', exact: true }).click();
@@ -304,7 +287,7 @@ async function comboRejected(page, members) {
   assertPayload(reply, 'skill', ids);
   assert.match(body.error, /组合内不允许同名成员/);
   await page.getByText(/组合内不允许同名成员/).first().waitFor();
-  await page.getByRole('dialog').last().getByRole('button', { name: '取消', exact: true }).click();
+  await page.getByRole('button', { name: '返回批次列表', exact: true }).click();
 }
 
 export async function dshSkill({ page, fixtures }) {

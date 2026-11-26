@@ -1,0 +1,536 @@
+.wb-home {
+  --wb-hero: #e9f2ff;
+  --wb-hero-text: #233653;
+  --wb-text: #202735;
+  --wb-line: #e3e6ec;
+  --wb-track: #edf0f5;
+  --wb-bar: #557ff6;
+  --wb-note: #995319;
+}
+.wb-home.wb-dark {
+  --wb-hero: #223752;
+  --wb-hero-text: #edf4ff;
+  --wb-text: #ebedf2;
+  --wb-line: #38404e;
+  --wb-track: #313845;
+  --wb-bar: #7fa2ff;
+  --wb-note: #e6b378;
+}
+.wb-home,
+.wb-page {
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+.wb-panel {
+  min-width: 0;
+  background: var(--bench-container);
+  border: 1px solid var(--bench-split);
+  border-radius: 4px;
+}
+.wb-hero {
+  display: flex;
+  align-items: center;
+  position: relative;
+  overflow: hidden;
+  min-height: 92px;
+  padding: 18px 28px;
+  color: inherit;
+  background: var(--wb-hero);
+  color: var(--wb-hero-text);
+  border-radius: 3px 3px 0 0;
+}
+.wb-hero h1 {
+  margin: 0;
+  font-size: 24px;
+  line-height: 1.4;
+  letter-spacing: 0.25px;
+}
+.wb-hero p {
+  margin: 5px 0 0;
+  color: var(--bench-secondary);
+  font-size: 13px;
+}
+.wb-illustration {
+  position: absolute;
+  right: 35px;
+  top: 0;
+  width: 180px;
+  height: 100%;
+  pointer-events: none;
+}
+.wb-illustration:before {
+  content: '';
+  position: absolute;
+  bottom: 8px;
+  right: -8px;
+  width: 142px;
+  height: 26px;
+  border: 1px solid #a6c9f399;
+  border-radius: 50%;
+  transform: rotate(-7deg);
+}
+.wb-illustration > i,
+.wb-illustration > div {
+  position: absolute;
+  border-radius: 4px;
+  transform: skewY(-8deg);
+  border: 1px solid #bad2f0;
+}
+.wb-illustration > i {
+  width: 75px;
+  height: 51px;
+  right: 15px;
+  top: 16px;
+  background: #d9eafe;
+}
+.wb-illustration > div {
+  right: 38px;
+  top: 20px;
+  width: 91px;
+  height: 61px;
+  padding: 8px 10px;
+  background: white;
+  box-shadow: 4px 5px 0 #c9ddf6;
+}
+.wb-illustration > div > span {
+  display: block;
+  width: 28px;
+  height: 3px;
+  background: #a3c1ed;
+}
+.wb-illustration section {
+  display: flex;
+  align-items: end;
+  gap: 5px;
+  height: 32px;
+  border-bottom: 1px solid #cfdef3;
+}
+.wb-illustration b {
+  display: block;
+  width: 9px;
+  background: #5e8bfa;
+  height: 12px;
+}
+.wb-illustration b:nth-child(2) {
+  height: 20px;
+  background: #91b7ff;
+}
+.wb-illustration b:nth-child(3) {
+  height: 17px;
+}
+.wb-illustration b:nth-child(4) {
+  height: 26px;
+  background: #83bda3;
+}
+.wb-illustration > .anticon {
+  position: absolute;
+  right: 18px;
+  bottom: 12px;
+  display: grid;
+  place-items: center;
+  width: 25px;
+  height: 25px;
+  background: #5087e9;
+  color: white;
+  border-radius: 50%;
+  border: 2px solid #e9f2ff;
+}
+.wb-date,
+.wb-filters,
+.wb-filters label,
+.wb-panel-head,
+.wb-actions,
+.wb-chart-scope {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.wb-date {
+  min-height: 54px;
+  padding: 8px 24px;
+  border-radius: 0;
+  border-top: none;
+}
+.wb-date > .ant-picker {
+  width: 276px;
+}
+.wb-date strong,
+.wb-filters label {
+  font-size: 13px;
+  font-weight: 500;
+}
+.wb-stats {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  padding: 15px 5px;
+  margin: 0;
+  border-top: 0;
+  border-radius: 0;
+}
+.wb-stats > div {
+  position: relative;
+  min-height: 55px;
+  padding: 1px 20px 1px 62px;
+  border-right: 1px solid var(--wb-line);
+}
+.wb-stats > div:last-child {
+  border: 0;
+}
+.wb-stats .anticon {
+  position: absolute;
+  left: 20px;
+  top: 11px;
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  font-size: 16px;
+  color: #3973d8;
+  background: #e8f1ff;
+}
+.wb-stats > div:nth-child(2) .anticon {
+  color: #7663ce;
+  background: #eeebfc;
+}
+.wb-stats > div:nth-child(3) .anticon {
+  color: #298d91;
+  background: #e4f5f4;
+}
+.wb-stats > div:nth-child(4) .anticon {
+  color: #c3762e;
+  background: #fef0dc;
+}
+.wb-stats > div:last-child strong {
+  color: var(--wb-note);
+}
+.wb-stats > div > span:not(.anticon),
+.wb-stats button {
+  display: block;
+  color: var(--bench-secondary);
+  font-size: 13px;
+}
+.wb-stats button {
+  cursor: pointer;
+  border: 0;
+  background: none;
+  padding: 0;
+}
+.wb-stats button:hover {
+  color: var(--bench-primary);
+}
+.wb-stats strong {
+  display: block;
+  margin-top: 3px;
+  font-weight: 620;
+  font-size: 25px;
+  line-height: 1.25;
+  letter-spacing: -0.6px;
+}
+.wb-home .wb-panel {
+  border-color: var(--wb-line);
+}
+.wb-home .wb-choose:not(:disabled) {
+  color: var(--bench-primary);
+  border-color: color-mix(in srgb, var(--bench-primary) 45%, var(--wb-line));
+}
+.wb-choose > span:last-child:not(:first-child) {
+  min-width: 18px;
+  border-radius: 4px;
+  background: var(--bench-fill);
+  font-size: 11px;
+}
+.wb-panels {
+  display: grid;
+  grid-template-columns: minmax(0, 1.8fr) minmax(300px, 1fr);
+  gap: 14px;
+  margin: 14px 0;
+}
+.wb-panel-head {
+  min-height: 47px;
+  padding: 10px 18px;
+  border-bottom: 1px solid var(--bench-split);
+}
+.wb-panel-head h2 {
+  font-size: 16px;
+  font-weight: 650;
+  margin: 0;
+  line-height: 1.4;
+}
+.wb-panel-head > span,
+.wb-chart footer,
+.wb-axis,
+.wb-id,
+.wb-inbox small,
+.wb-row-title small,
+.wb-picks small {
+  color: var(--bench-secondary);
+  font-size: 12px;
+}
+.wb-panel-head > .ant-btn,
+.wb-panel-head > .wb-actions,
+.wb-panels .wb-panel-head > span {
+  margin-left: auto;
+}
+.wb-chart {
+  padding: 13px 18px;
+}
+.wb-chart-scope {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+.wb-chart-row {
+  display: grid;
+  grid-template-columns: minmax(115px, 1.1fr) minmax(100px, 2.65fr) 48px 75px;
+  gap: 12px;
+  align-items: center;
+  padding: 2px 0;
+  min-height: 41px;
+}
+.wb-axis {
+  margin-top: 8px;
+  min-height: 25px;
+}
+.wb-axis > span:nth-child(2) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+}
+.wb-axis > span:nth-child(2):before {
+  content: '';
+  order: 1;
+  flex: 1;
+  margin: 0 6px;
+  border-top: 1px dashed var(--wb-line);
+}
+.wb-axis i {
+  order: 2;
+  font-style: normal;
+}
+.wb-chart-row b,
+.wb-chart-row > span:last-child,
+.wb-chart-row > span:nth-child(3) {
+  text-align: right;
+}
+.wb-rail {
+  height: 8px;
+  border-radius: 3px;
+  background: var(--wb-track);
+  overflow: hidden;
+}
+.wb-rail i {
+  display: block;
+  height: 100%;
+  background: var(--wb-bar);
+  border-radius: 2px;
+}
+.wb-sample {
+  justify-self: end;
+  padding: 2px 6px;
+  border-radius: 3px;
+  font-size: 12px;
+}
+.wb-partial,
+.wb-interrupted {
+  background: color-mix(in srgb, #ecaa39 18%, var(--bench-container));
+  color: color-mix(in srgb, #ac6b08 85%, var(--bench-secondary));
+}
+.wb-chart footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-top: 1px solid var(--bench-split);
+  padding-top: 9px;
+  margin-top: 8px;
+}
+.wb-row-title,
+.wb-picks label > span:nth-child(2) {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.wb-row-title small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wb-home .ant-btn-link,
+.wb-page .ant-btn-link,
+.wb-chart footer .ant-btn,
+.wb-picks .ant-btn-link {
+  padding: 0;
+  height: auto;
+  justify-self: start;
+  text-align: left;
+  white-space: normal;
+}
+.wb-inbox {
+  padding: 0 18px;
+  max-height: 330px;
+  overflow: auto;
+}
+.wb-todo {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 10px;
+  align-items: baseline;
+  padding: 17px 0;
+  border-bottom: 1px solid var(--bench-split);
+}
+.wb-todo:last-child {
+  border: 0;
+}
+.wb-todo > div {
+  grid-column: 1/-1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.wb-todo > div small {
+  margin-left: auto;
+  overflow-wrap: anywhere;
+}
+.wb-todo > a {
+  font-size: 13px;
+  white-space: nowrap;
+}
+.wb-todo p {
+  color: var(--bench-secondary);
+  font-size: 13px;
+  margin: 7px 0;
+}
+.wb-failed,
+.wb-interrupted {
+  padding: 2px 6px;
+  border-radius: 3px;
+  white-space: nowrap;
+  font-size: 12px;
+}
+.wb-failed {
+  color: #af4a36;
+  background: #fff0eb;
+}
+.wb-filters {
+  padding: 12px 18px;
+  gap: 18px;
+  flex-wrap: wrap;
+}
+.wb-filters label {
+  gap: 6px;
+}
+.wb-filters .ant-select {
+  min-width: 144px;
+}
+.wb-filters .ant-input-affix-wrapper {
+  width: 200px;
+}
+.wb-page .wb-filters {
+  border-bottom: 1px solid var(--bench-split);
+}
+.wb-table {
+  margin: 0 16px 12px;
+}
+.wb-page .wb-table {
+  margin: 0;
+}
+.wb-table .ant-table-tbody > tr > td {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.wb-table .ant-table-thead th {
+  font-size: 13px;
+}
+.wb-page .ant-pagination {
+  padding: 0 16px;
+}
+.wb-busy {
+  text-align: center;
+  padding: 48px;
+}
+.wb-comparison {
+  display: grid;
+  gap: 14px;
+}
+.wb-matrix .ant-table {
+  border-radius: 0;
+}
+.wb-picks {
+  max-height: 360px;
+  overflow: auto;
+}
+.wb-picks label.wb-pick {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: 10px 6px;
+  border-bottom: 1px solid var(--bench-split);
+}
+.wb-pick > span:last-child {
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 15px;
+}
+.wb-pick > span:last-child > span:first-child {
+  display: grid;
+  gap: 3px;
+}
+.wb-picks small {
+  overflow-wrap: anywhere;
+}
+
+.wb-home .wb-chart .wb-row-title .ant-btn-link {
+  color: var(--wb-text);
+  font-size: 13px;
+  font-weight: 600;
+}
+.wb-home .wb-chart .wb-row-title .ant-btn-link:hover {
+  color: var(--bench-primary);
+}
+.wb-home .wb-chart .wb-row-title {
+  gap: 0;
+}
+.wb-home .wb-chart .ant-segmented {
+  padding: 2px;
+  background: var(--bench-fill);
+  border: 1px solid var(--wb-line);
+}
+.wb-home .wb-chart .ant-segmented-item {
+  min-width: 40px;
+  font-size: 12px;
+  line-height: 21px;
+}
+.wb-home .wb-chart .ant-segmented-item-selected {
+  color: var(--bench-primary);
+  font-weight: 600;
+}
+.wb-home .wb-rail + b {
+  font-size: 15px;
+}
+.wb-home .wb-table {
+  margin: 0 18px 15px;
+}
+.wb-home .wb-table .ant-table-container {
+  overflow: hidden;
+  border: 1px solid var(--wb-line);
+  border-radius: 5px;
+}
+.wb-home .wb-table .ant-table.ant-table-middle .ant-table-thead > tr > th {
+  height: 36px;
+  padding: 6px 12px;
+  color: var(--bench-secondary);
+}
+.wb-home .wb-table .ant-table.ant-table-middle .ant-table-tbody > tr > td {
+  height: 41px;
+  padding: 6px 12px;
+}
+.wb-home .wb-table .ant-table-thead th:before {
+  display: none;
+}
+.wb-home .wb-table .ant-table-body {
+  border-radius: 0;
+}

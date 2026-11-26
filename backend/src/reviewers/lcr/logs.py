@@ -211,6 +211,13 @@ def _case_details(item, folder, status, result, execution, session, session_id,
 
 
 def inspect_case(item, run):
+    if os.environ.get('BENCH_RETAINED_STAGE') == 'aggregate':
+        saved = run / 'diagnostics' / (item.safe_id + '.json')
+        if saved.is_file():
+            row = json.loads(saved.read_text(encoding='utf-8'))
+            if row.get('instance_id') != item.instance_id:
+                raise ValueError('已保存的诊断与案例不一致')
+            return row
     folder = run / "raw"
     errors = []
     execution = read_optional(folder / (item.safe_id + ".execution.json"), errors) or {}

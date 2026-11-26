@@ -39,12 +39,13 @@ export async function importHistory({ page, fixtures }) {
     await page.unroute('**/api/uploads/*/complete');
   }
   await upload(page, '/repositories', join(fixtures, 'repository-update.zip'), '导入仓库');
-  await page.getByText(/所选文件导入完成/).waitFor({ timeout: 30000 });
+  await page.getByText(/Git 仓库已导入或更新/).waitFor({ timeout: 30000 });
   const latest = await completedImport(page);
   assert.notEqual(latest.id, previous.id);
   const saved = await api(page, '/api/cases/imports?id=' + previous.id, undefined, 'GET');
   assert.equal(saved.task.status, 'succeeded', '另一类资源导入覆盖了之前的终态');
   await page.goto('/cases');
+  await page.getByRole('button', { name: '导入案例集', exact: true }).click();
   await page.getByText('本批次已导入 1 / 1 个 ZIP', { exact: true }).waitFor();
   await page.locator('input[type=file]').setInputFiles(join(fixtures, 'cases.zip'));
   await page.getByRole('button', { name: '确认导入', exact: true }).click();

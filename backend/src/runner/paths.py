@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import sys
+from . import model_trace
 
 PROJECT_ROOT = Path(os.environ.get('BENCH_PROJECT_ROOT', Path(__file__).resolve().parents[3])).resolve()
 SOURCE_ROOT = PROJECT_ROOT / 'backend' / 'src'
@@ -12,3 +13,5 @@ if str(PROJECT_ROOT) not in sys.path:
 os.environ.setdefault('BENCH_PROJECT_ROOT', str(PROJECT_ROOT))
 _python_paths = [str(SOURCE_ROOT), str(PROJECT_ROOT), os.environ.get('PYTHONPATH', '')]
 os.environ['PYTHONPATH'] = os.pathsep.join(path for path in _python_paths if path)
+
+model_trace.install()

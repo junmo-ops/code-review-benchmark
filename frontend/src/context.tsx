@@ -7,7 +7,7 @@ export interface Workbench {
   refresh: () => Promise<void>;
   setTask: (task: ImportTask | null) => void;
   newRun: (suite?: string, dataset?: string) => void;
-  openRun: (key: string, job?: string) => void;
+  openRun: (key: string, job?: string, tab?: string, caseId?: string) => void;
   openExperiment: (key: string, results?: boolean) => void;
 }
 export const WorkbenchContext = createContext<Workbench | undefined>(undefined);

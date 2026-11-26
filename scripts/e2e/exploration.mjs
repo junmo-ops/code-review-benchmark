@@ -90,7 +90,7 @@ async function deleteFailure({ page }, html = false) {
     ? route.fulfill(html ? { status: 503, contentType: 'text/html', body: '<h1>Unavailable</h1>' }
       : { status: 503, json: { error: '注入删除暂不可用' } }) : route.continue());
   try {
-    const card = page.locator('.ant-card').filter({ has: page.getByText('回归-success', { exact: true }) });
+    const card = page.getByRole('row').filter({ has: page.getByText('回归-success', { exact: true }) });
     await card.getByRole('button', { name: /删\s*除/ }).click();
     await page.getByRole('dialog').getByRole('button', { name: /删\s*除/ }).click();
     await page.getByRole('dialog').getByText(html ? /HTTP 503.*非 JSON/ : '注入删除暂不可用', { exact: true }).waitFor({ timeout: 3000 });
@@ -98,24 +98,24 @@ async function deleteFailure({ page }, html = false) {
   } finally { await page.unroute('**/api/profiles/*'); }
 }
 async function staleStorage({ page, fixtures }, expired = false) {
-  await page.goto('/repositories');
+  await page.goto('/cases');
   await page.evaluate((value) => {
-    localStorage.removeItem('bench.upload.batch.v1.repository');
-    localStorage.setItem('bench.upload.session.v1.repository', value);
+    localStorage.removeItem('bench.upload.batch.v1.dataset');
+    localStorage.setItem('bench.upload.session.v1.dataset', value);
   }, expired ? JSON.stringify({ id: 'a'.repeat(32), filename: 'old.zip', size: 1, fingerprint: 'b'.repeat(64), status: 'receiving' }) : '{broken-json');
   try {
-    await upload(page, '/repositories', join(fixtures, 'repository.zip'), '导入仓库');
+    await upload(page, '/cases', join(fixtures, 'cases.zip'), '确认导入');
     await page.getByText(/所选文件导入完成/).waitFor({ timeout: 8000 });
   } finally {
     await page.evaluate(() => {
-      localStorage.removeItem('bench.upload.session.v1.repository');
-      localStorage.removeItem('bench.upload.batch.v1.repository');
+      localStorage.removeItem('bench.upload.session.v1.dataset');
+      localStorage.removeItem('bench.upload.batch.v1.dataset');
     });
   }
 }
 async function lostCompletion({ page, fixtures }) {
-  await page.goto('/repositories');
-  await page.evaluate(() => localStorage.removeItem('bench.upload.batch.v1.repository'));
+  await page.goto('/cases');
+  await page.evaluate(() => localStorage.removeItem('bench.upload.batch.v1.dataset'));
   let once = true;
   await page.route('**/api/uploads/*/complete', async (route) => {
     if (!once) return route.continue();
@@ -124,18 +124,18 @@ async function lostCompletion({ page, fixtures }) {
     await route.abort('connectionreset');
   });
   try {
-    await upload(page, '/repositories', join(fixtures, 'repository.zip'), '导入仓库');
+    await upload(page, '/cases', join(fixtures, 'cases.zip'), '确认导入');
     await page.getByText(/Failed to fetch|连接中断|网络/).first().waitFor();
-    await page.locator('input[type=file]').setInputFiles(join(fixtures, 'repository.zip'));
+    await page.locator('input[type=file]').setInputFiles(join(fixtures, 'cases.zip'));
     await page.getByRole('button', { name: '继续上传并导入', exact: true }).click();
     await page.getByText(/所选文件导入完成/).waitFor({ timeout: 8000 });
   } finally { await page.unroute('**/api/uploads/*/complete'); }
 }
 async function lostChunk({ page, fixtures }) {
-  await page.goto('/repositories');
+  await page.goto('/cases');
   await page.evaluate(() => {
-    localStorage.removeItem('bench.upload.session.v1.repository');
-    localStorage.removeItem('bench.upload.batch.v1.repository');
+    localStorage.removeItem('bench.upload.session.v1.dataset');
+    localStorage.removeItem('bench.upload.batch.v1.dataset');
   });
   let once = true;
   await page.route('**/api/uploads/*/chunks/*', async (route) => {
@@ -143,10 +143,11 @@ async function lostChunk({ page, fixtures }) {
     once = false; await route.fetch(); await route.abort('connectionreset');
   });
   try {
-    await upload(page, '/repositories', join(fixtures, 'repository.zip'), '导入仓库');
+    await upload(page, '/cases', join(fixtures, 'cases.zip'), '确认导入');
     await page.getByText(/上传连接中断/).first().waitFor();
     await page.reload();
-    await page.locator('input[type=file]').setInputFiles(join(fixtures, 'repository.zip'));
+    await page.getByRole('button', { name: '导入案例集', exact: true }).click();
+    await page.locator('input[type=file]').setInputFiles(join(fixtures, 'cases.zip'));
     await page.getByRole('button', { name: '继续上传并导入', exact: true }).click();
     await page.getByText(/所选文件导入完成/).waitFor({ timeout: 10000 });
   } finally { await page.unroute('**/api/uploads/*/chunks/*'); }
@@ -165,10 +166,10 @@ async function jsonRecovery({ page }) {
   await page.route('**/api/state?view=summary', (route) => failures-- > 0
     ? route.fulfill({ status: 503, contentType: 'text/html', body: '<h1>Unavailable</h1>' }) : route.continue());
   try {
-    await page.getByRole('button', { name: '刷新', exact: true }).click();
+    await page.reload();
     await page.getByText(/HTTP 503.*非 JSON/).waitFor();
     await page.getByText(/HTTP 503.*非 JSON/).waitFor({ state: 'hidden', timeout: 15000 });
-    await page.getByText('服务已连接', { exact: true }).waitFor();
+    await page.getByRole('main').getByRole('heading').first().waitFor();
   } finally { await page.unroute('**/api/state?view=summary'); }
 }
 async function malformedState({ page }) {
@@ -176,14 +177,14 @@ async function malformedState({ page }) {
   let once = true;
   await page.route('**/api/state?view=summary', (route) => {
     if (!once) return route.continue();
-    once = false;
     return route.fulfill({ status: 200, json: { unexpected: 'gateway response' } });
   });
   try {
-    await page.getByRole('button', { name: '刷新', exact: true }).click();
+    await page.reload();
     await page.getByText(/工作台状态响应格式无效/).waitFor({ timeout: 10000 });
+    once = false;
     await page.getByText(/工作台状态响应格式无效/).waitFor({ state: 'hidden', timeout: 10000 });
-    await page.getByText('服务已连接', { exact: true }).waitFor();
+    await page.getByRole('main').getByRole('heading').first().waitFor();
   } finally { await page.unroute('**/api/state?view=summary'); }
 }
 async function multiTab({ page }) {
@@ -193,7 +194,7 @@ async function multiTab({ page }) {
     await draft(page, '多标签模型');
     await page.getByRole('button', { name: '保存配置', exact: true }).click();
     await waitState(page, (s) => s.profiles.some((p) => p.label === '多标签模型'), '多标签新增');
-    const card = second.locator('.ant-card').filter({ has: second.getByText('多标签模型', { exact: true }) });
+    const card = second.getByRole('row').filter({ has: second.getByText('多标签模型', { exact: true }) });
     await card.getByRole('button', { name: /编\s*辑/ }).click();
     await second.getByLabel('显示名称', { exact: true }).fill('多标签已修改');
     await second.getByRole('button', { name: '保存配置', exact: true }).click();
@@ -222,10 +223,10 @@ async function soak({ page, fixtures }) {
   const started = Date.now(), requests = [], samples = [];
   const created = [];
   for (let i = 0; i < 4; i++) created.push(await createRun(page, 'success'));
-  const routes = [['/models', '模型配置'], ['/cases', '案例集管理'], ['/repositories', '仓库管理'],
-    ['/jobs', '执行记录'], ['/', '单模型测评'], ['/comparisons', '结果对比'], ['/experiments', '多模型实验']];
+  const routes = [['/models', '资源管理', '模型配置'], ['/cases', '资源管理', '案例集'], ['/repositories', '资源管理', '仓库'],
+    ['/jobs', '测评工作台', '执行记录'], ['/', '测评总览'], ['/compare', '测评工作台', '批次对比'], ['/experiments', '测评工作台', '历史实验与报告']];
   await page.goto('/models');
-  await page.getByText('服务已连接', { exact: true }).waitFor();
+  await page.getByRole('main').getByRole('heading').first().waitFor();
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('HeapProfiler.collectGarbage');
   const baselineHeap = await cdp.send('Runtime.getHeapUsage');
@@ -235,11 +236,12 @@ async function soak({ page, fixtures }) {
     const snapshot = await state(page);
     requests.push(Date.now() - before);
     assert.ok(snapshot.jobs.filter((j) => ['running', 'cancelling'].includes(j.status)).length <= 1);
-    const [url, label] = routes[(iteration * 13 + 7) % routes.length];
-    await page.getByRole('menuitem', { name: new RegExp(label) }).click();
+    const [url, group, label] = routes[(iteration * 13 + 7) % routes.length];
+    await page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: group, exact: true }).click();
+    if (label) await page.getByRole('navigation', { name: '分区页面' }).getByRole('link', { name: label, exact: true }).click();
     await page.waitForURL((location) => location.pathname === url);
     if (iteration > 0 && iteration % 25 === 0) await page.reload();
-    await page.getByText('服务已连接', { exact: true }).waitFor();
+    await page.getByRole('main').getByRole('heading').first().waitFor();
     samples.push(await page.evaluate(() => ({ domNodes: document.querySelectorAll('*').length,
       heap: performance.memory?.usedJSHeapSize ?? null })));
     iteration++;
@@ -248,7 +250,8 @@ async function soak({ page, fixtures }) {
   await waitState(page, (s) => created.every((c) => job(s, c.job_id)?.status === 'succeeded'), '压力运行任务全部结束');
   const after = await state(page);
   for (const entry of created) assert.equal(after.runs.find((r) => r.key === entry.key).completed, 2);
-  await page.getByRole('menuitem', { name: /模型配置/ }).click();
+  await page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '资源管理' }).click();
+  await page.getByRole('navigation', { name: '分区页面' }).getByRole('link', { name: '模型配置' }).click();
   await page.waitForURL('**/models');
   const beforeGC = await cdp.send('Runtime.getHeapUsage');
   await cdp.send('HeapProfiler.collectGarbage');

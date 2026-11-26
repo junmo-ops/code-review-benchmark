@@ -58,6 +58,9 @@ export interface Run {
   cluster_status?: string;
   history_source?: string;
   rescore_blocked_reason?: string | null;
+  delete_revision?: string | null;
+  can_resume_score?: boolean;
+  retry_failed?: { count: number; job_id: string } | null;
   key: string;
   name: string;
   display_name?: string;
@@ -65,6 +68,7 @@ export interface Run {
   model: string;
   judge_model?: string;
   reviewer: string;
+  reviewer_version?: string;
   skill_mode?: 'baseline' | 'skill';
   skill_version?: string;
   skill_name?: string;
@@ -156,6 +160,7 @@ export type ExperimentSummary = Omit<Comparison, 'report'> & {
   group_count?: number;
 };
 export interface Snapshot {
+  reviewer_tools: { id: string; label: string; enabled: boolean; suites: string[] }[];
   platform: string;
   dsh_runtime_mode?: 'sandbox' | 'pod';
   queue_mode?: boolean;
@@ -209,6 +214,7 @@ export interface SkillVersion {
 export interface SkillListing {
   storage_mode: 'local' | 'cos';
   supported: boolean;
+  delete_supported?: boolean;
   message?: string;
   versions: SkillVersion[];
   unavailable: { id: string; message: string }[];

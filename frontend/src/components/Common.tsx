@@ -1,4 +1,4 @@
-import { Alert, Space, Tag, Typography } from 'antd';
+import { Alert, Space, Typography } from 'antd';
 import type { ReactNode } from 'react';
 import { labels } from '../presentation';
 export function DshRuntimeWarning({ mode, reviewer }: { mode?: string; reviewer?: string }) {
@@ -27,7 +27,7 @@ export function Status({ status }: { status: string }) {
     complete: 'success',
     partial_scored: 'warning',
   }[status];
-  return <Tag color={color}>{labels[status] ?? status}</Tag>;
+  return <span className={'bench-status bench-status-' + (color ?? 'default')}>{labels[status] ?? status}</span>;
 }
 export function Heading({
   title,

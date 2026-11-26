@@ -111,7 +111,7 @@ def create_app(dashboard=None, *, local_token=None, start_background=True):
     app=Flask(__name__,static_folder=None);app.config['MAX_CONTENT_LENGTH']=16384
     default_frontend = PROJECT_ROOT/'frontend'/'dist' if local_token is not None else PROJECT_ROOT/'frontend-dist'
     frontend_root=Path(os.environ.get('BENCH_FRONTEND_DIST', default_frontend)).resolve()
-    pages={'/','/jobs','/experiments','/comparisons','/models','/cases','/repositories','/skills','/guide','/zip-tool','/tools','/tools/repository-zip','/tools/cos'}
+    pages={'/','/runs','/runs/new','/runs/detail','/jobs/recovery','/compare','/experiments/detail','/jobs','/experiments','/models','/cases','/repositories','/skills','/reviewers','/guide','/tools','/tools/repository-zip','/tools/cos'}
     @app.before_request
     def authorize():
         # The gateway must overwrite identity headers, never forward browser values.
@@ -221,6 +221,11 @@ def create_app(dashboard=None, *, local_token=None, start_background=True):
         if filename:
             result.headers['Content-Disposition'] = f'attachment; filename="{filename}"'
         return result
+    @app.delete('/api/skills/<version>')
+    def delete_skill(version):
+        if not getattr(dashboard, 'cluster_mode', False):
+            raise ValueError('当前部署不支持删除 Skill 版本')
+        return jsonify(dashboard.web_catalog.delete_skill(version))
     @app.post('/api/uploads/start')
     def start_upload():
         if os.environ.get('BENCH_CASE_UPLOAD') != '1':
@@ -324,8 +329,25 @@ def create_app(dashboard=None, *, local_token=None, start_background=True):
     @app.get('/api/state')
     def state():
         value=dashboard.snapshot(compact=request.args.get('view') == 'summary')
+        from .reviewer_catalog import catalog
+        value['reviewer_tools'] = catalog(dashboard, value['catalog'])
         value['access_role']=g.bench_role
         return jsonify(value)
+    @app.put('/api/reviewers/<key>')
+    def reviewer_setting(key):
+        from .reviewer_catalog import update
+        return jsonify(update(dashboard, key, request.get_json()))
+
+    @app.get('/api/workbench/runs')
+    def workbench_runs():
+        from application.workbench import runs
+        return jsonify(items=runs(dashboard))
+
+    @app.get('/api/workbench/jobs')
+    def workbench_jobs():
+        from application.workbench import jobs
+        return jsonify(items=jobs(dashboard))
+
     @app.get('/api/runs')
     def runs():
         if getattr(dashboard, 'queue_mode', False):
@@ -359,8 +381,27 @@ def create_app(dashboard=None, *, local_token=None, start_background=True):
         if getattr(dashboard, 'queue_mode', False):
             dashboard.sync()
         return jsonify(run=dashboard.queries.detail(request.args.get('key')))
+    @app.delete('/api/run')
+    def delete_run():
+        if not getattr(dashboard, 'cluster_mode', False):
+            raise ValueError('当前部署仅支持在多实例模式删除测评')
+        data = request.get_json()
+        if not isinstance(data, dict) or data.get('confirmed') is not True:
+            raise ValueError('请先确认删除这次测评')
+        key, revision = data.get('key'), data.get('revision')
+        if not isinstance(key, str) or not isinstance(revision, str) or not revision:
+            raise ValueError('测评删除参数无效')
+        deleted = dashboard.delete_run(key, revision, g.bench_user[:200])
+        return jsonify(deleted=deleted)
+
     @app.get('/api/log')
-    def log():return jsonify(dashboard.logs(request.args['job']))
+    def log():
+        return jsonify(dashboard.logs(request.args['job'], trace_only=request.args.get('view') == 'model-trace'))
+    @app.get('/api/run-case')
+    def run_case():
+        from .case_review import case_review
+        return jsonify(case_review(dashboard, request.args['key'], request.args['case'], request.args.get('score')))
+
     @app.get('/api/comparison-case')
     def comparison_case():
         from .experiment_view import case_evidence
@@ -369,8 +410,8 @@ def create_app(dashboard=None, *, local_token=None, start_background=True):
     def artifact():return jsonify(dashboard.artifact(request.args['key'],request.args['path']))
     @app.get('/api/export')
     def export():
-        from .cluster_routes import export_root
-        root=export_root(dashboard, request.args['key']);path=root.parent/(root.name+'-results.tar.gz')
+        from .cluster_routes import export_file
+        path=export_file(dashboard, request.args['key'])
         if not path.is_file() or path.is_symlink():raise ValueError('请先生成结果归档')
         return send_file(path,as_attachment=True,download_name=path.name)
     @app.post('/api/comparisons')

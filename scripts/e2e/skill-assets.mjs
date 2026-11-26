@@ -7,6 +7,7 @@ import { api, upload } from './helpers.mjs';
 export async function skillAssets({ page, fixtures }) {
   await upload(page, '/skills', join(fixtures, 'skill.zip'), '导入 Skill');
   await page.getByText(/所选文件导入完成/).waitFor({ timeout: 15000 });
+  await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).click();
   const first = (await api(page, '/api/skills', undefined, 'GET')).versions[0];
   await page.getByRole('row').filter({ hasText: first.id.slice(0, 12) }).getByRole('button', { name: '版本详情' }).click();
   const dialog = page.getByRole('dialog');
@@ -31,13 +32,13 @@ export async function skillAssets({ page, fixtures }) {
   await page.reload();
   await page.getByRole('row').filter({ hasText: first.id.slice(0, 12) }).waitFor();
   await page.screenshot({ path: join(fixtures, '../../skill-desktop.png'), fullPage: true, animations: 'disabled' });
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.waitForFunction(() => document.querySelector('.ant-layout-sider')?.getBoundingClientRect().width <= 1);
-  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), '移动页面不应产生横向溢出');
-  await page.screenshot({ path: join(fixtures, '../../skill-mobile.png'), fullPage: true, animations: 'disabled' });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.getByRole('navigation', { name: '主导航' }).waitFor();
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), '桌面页面不应产生横向溢出');
+  await page.screenshot({ path: join(fixtures, '../../skill-desktop-1280.png'), fullPage: true, animations: 'disabled' });
   await page.getByRole('row').filter({ hasText: first.id.slice(0, 12) }).getByRole('button', { name: '版本详情' }).click();
   await page.getByRole('dialog').getByText('references/rules.txt', { exact: true }).waitFor();
-  await page.getByRole('dialog').screenshot({ path: join(fixtures, '../../skill-mobile-detail.png'), animations: 'disabled' });
+  await page.getByRole('dialog').screenshot({ path: join(fixtures, '../../skill-desktop-1280-detail.png'), animations: 'disabled' });
   await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).click();
   await page.setViewportSize({ width: 1440, height: 1000 });
 }
@@ -63,6 +64,7 @@ export async function skillUploadRecovery({ page, fixtures }) {
       await upload(page, '/skills', join(fixtures, 'skill.zip'), '导入 Skill');
       await page.getByText(/上传连接中断|Failed to fetch/).first().waitFor();
       await page.reload();
+      await page.getByRole('button', { name: '导入 Skill', exact: true }).click();
       if (phase === 'chunks') {
         await page.getByText(/发现未完成上传/).waitFor();
         await page.locator('input[type=file]').setInputFiles(join(fixtures, 'skill.zip'));

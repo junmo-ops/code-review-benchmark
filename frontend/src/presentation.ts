@@ -38,6 +38,8 @@ export const actions: Record<string, string> = {
   review: '检视',
   eval: '评分',
   rescore: '重新评分',
+  resume_score: '续评',
+  retry_failed: '重试失败案例',
   report: '生成报告',
   export: '生成归档',
   recover: '从已有输出恢复结果',
@@ -82,7 +84,7 @@ export const suiteName = (state: Snapshot, id: string) =>
 export const editable = (state: Snapshot) => state.access_role !== 'viewer';
 export const canSubmit = (state: Snapshot) =>
   editable(state) && (state.queue_mode || !state.active) && state.case_assets?.ready !== false;
-export function primary(run: Run | undefined, job: Job | undefined, queueMode = false) {
+export function primary(run: Run | undefined, job: Job | undefined, queueMode = false): { tab?: string; action?: string; label: string } {
   if (job && active(job.status)) return { tab: 'log', label: '查看运行进度' };
   if (!run) return { tab: 'log', label: '查看创建进度' };
   const savedAction = savedRunAction(run);
@@ -99,6 +101,7 @@ export function primary(run: Run | undefined, job: Job | undefined, queueMode = 
   return { action: 'workflow', label: run.suite === 'ccrab' ? '开始单例验证' : '开始测评' };
 }
 function savedRunAction(run: Run) {
+  if (run.can_resume_score) return { action: 'resume_score', label: actions.resume_score };
   if (['scored', 'partial_scored', 'complete', 'complete_no_findings'].includes(run.status))
     return { tab: 'report', label: '查看结果' };
   if (run.completed && (run.cluster_status === 'archived' || run.status === 'reviewed' && run.distributed))
@@ -116,7 +119,7 @@ export function runStages(run: Run) {
   );
 }
 export function actionBlocked(state: Snapshot, run: Run, action: string) {
-  if (action === 'rescore') return historyScoreBlocked(state, run);
+  if (['rescore', 'resume_score'].includes(action)) return scoringActionBlocked(state, run, action);
   if (run.history_source) return true;
   if (action === 'eval' && run.score_locked_reason) return true;
   if (!editable(state) || (!state.queue_mode && state.active)) return true;
@@ -124,8 +127,9 @@ export function actionBlocked(state: Snapshot, run: Run, action: string) {
   if (run.distributed) return clusterActionBlocked(run, action);
   return run.suite === 'ccrab' && action === 'workflow' && !run.can_run;
 }
-function historyScoreBlocked(state: Snapshot, run: Run) {
-  return !state.cluster_mode || !editable(state) || !run.completed || !!run.rescore_blocked_reason;
+function scoringActionBlocked(state: Snapshot, run: Run, action: string) {
+  return !state.cluster_mode || !editable(state) ||
+    (action === 'resume_score' ? !run.can_resume_score : !run.completed || !!run.rescore_blocked_reason);
 }
 export function caseLabel(status: string, live: boolean) {
   if (!live && ['reviewing', 'scoring'].includes(status)) return '已中断 · 需检查';
@@ -152,6 +156,7 @@ function partialReviewReady(run: Run, job?: Job) {
 function clusterActionBlocked(run: Run, action: string) {
   if (['preparing', 'reviewing', 'scoring', 'cancelling'].includes(run.cluster_status ?? '')) return true;
   if (action === 'recover') return !run.cases.some((item) => item.can_query_remote);
+  if (action === 'retry_failed') return !run.retry_failed;
   if (action === 'workflow') return run.cluster_status !== 'ready';
   return !['eval', 'report', 'export'].includes(action);
 }

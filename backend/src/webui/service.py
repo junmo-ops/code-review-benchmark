@@ -6,6 +6,8 @@ from pathlib import Path
 import re
 import sys
 import threading
+from runner import model_trace
+from runner.evidence import classify_report_artifacts, evidence_files
 from runner.runtime import data_root, config_root
 from application.files import read, save, now
 
@@ -88,6 +90,9 @@ class Dashboard:
         return env
 
     def redact(self, text):
+        return self.evidence_redactor()(text)
+
+    def evidence_redactor(self):
         # Both console logs and browsed artifacts are filtered. Never return config contents.
         secrets = [os.getenv(name) for name in ('BENCH_AGENT_TOKEN', 'BENCH_DB_PASSWORD', 'BENCH_BASIC_PASSWORD', 'BENCH_PROXY_TOKEN',
                                                 'BENCH_CSRF_TOKEN', 'BENCH_CASE_S3_ACCESS_KEY_ID',
@@ -102,9 +107,14 @@ class Dashboard:
                 secrets += [env.get('LCR_LLM_TOKEN'), env.get('JUDGE_API_KEY')]
             except (OSError, ValueError):
                 pass
-        for value in sorted({v for v in secrets if v}, key=len, reverse=True):
-            text = text.replace(value, '[REDACTED]')
-        return re.sub(r'(?i)(authorization\s*[:=]\s*bearer\s+)\S+', r'\1[REDACTED]', text)
+        secrets = sorted({v for v in secrets if v}, key=len, reverse=True)
+
+        def redact(text):
+            for value in secrets:
+                text = text.replace(value, '[REDACTED]')
+            return re.sub(r'(?i)(authorization\s*[:=]\s*bearer\s+)\S+', r'\1[REDACTED]', text)
+
+        return redact
 
     def run_dir(self, key):
         if not isinstance(key, str):
@@ -196,7 +206,8 @@ class Dashboard:
             status = 'reviewed' if len(completed) == total else 'partial' if completed else 'failed' if any(c['status'] != 'pending' for c in cases) else 'pending'
         elif scope is None:
             status = 'scored' if len(completed) == total else 'partial_scored'
-            covered = len(completed) if len(completed) == total else None
+            from .scoring_scope import published_count
+            covered = published_count([case.get('scored') for case in cases], total)
         elif len(completed) == total and set(scope) == completed:
             status = 'scored'
         else:
@@ -252,7 +263,7 @@ class Dashboard:
         evaluation = execution_summary(self.run_dir(key), cfg, [c['id'].replace('/', '__') for c in cases])
         return dict(key=key, evaluation=evaluation, compatibility_warning=self.compatibility(key), name=key.split('/')[-1], suite='mcr' if mcr else cfg.get('suite', {}).get('id', 'aacr'),
                     simulation=cfg.get('simulation',False), reviewer=cfg.get('reviewer', 'lcr'), model=cfg.get('review_model', '—'), judge_model=cfg.get('judge_model', '—'),
-                    skill_mode=cfg.get('skill_mode'), skill_version=cfg.get('skill_version'),
+                    dataset_sha256=cfg.get('dataset_sha256'), skill_mode=cfg.get('skill_mode'), skill_version=cfg.get('skill_version'),
                     skill_name=cfg.get('skill_identity', {}).get('name'),
                     skill_versions=cfg.get('skill_versions'),
                     skill_combination_digest=cfg.get('skill_combination_digest'),
@@ -286,7 +297,7 @@ class Dashboard:
         metrics = self._ccrab_metrics(status, result)
         created = cfg.get('created_at', datetime.datetime.fromtimestamp(folder.stat().st_mtime, datetime.timezone.utc).isoformat())
         return dict(key=key, name=folder.name, suite='ccrab', reviewer='lcr', model=cfg.get('review_model', '—'),
-                    judge_model='不使用语义裁判', evaluator='发布测试（适配）', created=created, status=status,
+                    dataset_sha256=cfg.get('dataset_sha256'), judge_model='不使用语义裁判', evaluator='发布测试（适配）', created=created, status=status,
                     completed=int(bool(result.get('review_executed'))), total=1,
                     cases=[dict(id=cfg['instance_id'], repo=cfg.get('repo', 'networkx/networkx'), status=status, scored=bool(metrics))],
                     metrics=metrics, artifacts=self.artifacts(key), repair_executed=bool(result.get('repair_executed')),
@@ -308,7 +319,6 @@ class Dashboard:
         root = self.run_dir(key)
         result = []
         # Expose only text evidence from a known run; no arbitrary filesystem read endpoint.
-        from runner.evidence import evidence_files
         for p in evidence_files(root):
             if not p.is_file() or p.suffix not in {'.md', '.json', '.jsonl', '.txt', '.patch', '.log'}:
                 continue
@@ -319,8 +329,8 @@ class Dashboard:
                 continue
             if len(result) >= 1500:
                 break
-            result.append(dict(path=rel.as_posix(), size=p.stat().st_size, report=p.suffix == '.md'))
-        return result
+            result.append(dict(path=rel.as_posix(), size=p.stat().st_size))
+        return classify_report_artifacts(result)
 
     def artifact(self, key, name):
         allowed = {r['path'] for r in self.artifacts(key)}
@@ -524,17 +534,20 @@ class Dashboard:
             self.cancelled.set()
             self.update(job_id, status='cancelling', message='正在停止本任务的进程树…')
 
-    def logs(self, job_id):
+    def logs(self, job_id, *, trace_only=False):
         if job_id not in self.jobs:
             raise ValueError('任务不存在')
         path = self.state/'jobs'/f'{job_id}.log'
+        if trace_only and (trace_path := model_trace.log_path(path)).is_file():
+            path = trace_path
         if not path.exists():
             return dict(text='', truncated=False)
         with path.open('rb') as f:
             size = path.stat().st_size
             f.seek(max(0, size-200000))
             data = f.read(200000)
-        return dict(text=self.redact(data.decode('utf-8', 'replace')), truncated=size>200000)
+        text = model_trace.select_log(data.decode('utf-8', 'replace'), trace_only)
+        return dict(text=self.redact(text), truncated=size>200000)
 
     def shutdown(self):
         from .case_import import stop

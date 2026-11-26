@@ -1,231 +1,19 @@
-import { Alert, Button, Collapse, Form, Input, InputNumber, Modal, Select, Space, Typography } from 'antd';
+import { Alert, Button, Form, Input, Select, Typography } from 'antd';
 import { useEffect, useRef } from 'react';
-import { creationName, submitCreation } from '../creation';
+import { submitCreation } from '../creation';
 import { useWorkbench } from '../context';
-import { availableProfiles, canSubmit, judgeChoices } from '../presentation';
+import { availableProfiles, judgeChoices } from '../presentation';
 import { useAction } from '../hooks/useAction';
-import { useRequestScope } from '../hooks/useRequestScope';
 import { useRemote } from '../hooks/useRemote';
-import { DshRuntimeWarning, ErrorAlert } from './Common';
-import type { SkillListing, Snapshot } from '../types';
-// Internal marker for the explicit baseline option inside the member multi-select.
-const BASELINE_OPTION = '__baseline__';
-interface Values {
-  evaluation_mode: 'quality' | 'stability';
-  suite: string;
-  dataset: string;
-  name: string;
-  display_name?: string;
-  review_profile: string;
-  judge_profile?: string;
-  reviewer: string;
-  skill_mode?: 'baseline' | 'skill';
-  skill_versions?: string[];
-  evaluator: string;
-  timeout_minutes: number;
-  max_case_retries: number;
-  max_tokens: number;
-  dsh_max_output_tokens?: number;
-}
-const identifier = (suite: string) => creationName(suite === 'swe_prbench_llm' ? 'swe' : suite);
-const skillMode = (values: Values) => values.reviewer === 'dsh_skill' ? values.skill_mode : undefined;
-function defaults(state: Snapshot, suiteId?: string, datasetId?: string): Values {
-  const suite = state.catalog.find((s) => s.id === suiteId) ??
-    state.catalog[0] ?? { id: '', datasets: [] };
-  const profile = availableProfiles(state).find((p) => p.review_ready)?.id ?? '';
-  return {
-    evaluation_mode: 'quality',
-    suite: suite.id,
-    dataset: datasetId ?? suite.datasets[0]?.id ?? '',
-    name: identifier(suite.id || 'run'),
-    review_profile: profile,
-    judge_profile: profile,
-    reviewer: suite.id === 'mcr' ? 'llm_direct' : 'lcr',
-    evaluator:
-      suite.id === 'ccrab' ? 'executable' : suite.id === 'codefuse_cr' ? 'martian' : 'original',
-    timeout_minutes: 10,
-    max_case_retries: 1,
-    max_tokens: 32768,
-  };
-}
-function reviewers(suite: string) {
-  if (suite === 'mcr')
-    return [
-      { value: 'llm_direct', label: '直接模型（Defect Card）' },
-      { value: 'lcr', label: 'LCR（暂不支持缺陷状态判断）' },
-    ];
-  const result = [{ value: 'lcr', label: 'LCR CLI' }];
-  if (suite !== 'ccrab') result.push({ value: 'server_agent', label: '服务端 Agent' });
-  if (suite === 'aacr') {
-    result.push({ value: 'cline_skill', label: 'Cline + Skill（Mac 单例试跑）' });
-    result.push({ value: 'dsh_skill', label: 'DSH + Skill' });
-  }
-  return result;
-}
-function evaluators(suite: string) {
-  if (suite === 'ccrab') return [{ value: 'executable', label: '发布测试' }];
-  if (suite === 'mcr') return [{ value: 'original', label: 'MCR 一对一 + 状态' }];
-  const result = [{ value: 'martian', label: 'Martian 语义评分' }];
-  if (suite !== 'codefuse_cr') result.push({ value: 'original', label: '案例集原始评分' });
-  return result;
-}
-function SkillStateHint({ mode, selected, labelOf }: {
-  mode?: 'baseline' | 'skill';
-  selected: string[];
-  labelOf: (id: string) => string;
-}) {
-  if (mode !== 'skill') return null;
-  if (selected.length !== 1) {
-    if (selected.length > 1) {
-      return (
-        <Alert type="info" message={`Skill 组合（${selected.length} 个成员）：${selected.map(labelOf).join('、')}。每个案例的新会话将逐一加载并留证。`} />
-      );
-    }
-    return null;
-  }
-  return <Typography.Paragraph type="secondary" className="section-gap">单 Skill：{labelOf(selected[0])}。</Typography.Paragraph>;
-}
+import { useRequestScope } from '../hooks/useRequestScope';
+import { DshRuntimeWarning, ErrorAlert, Heading } from './Common';
+import type { Dataset, Snapshot } from '../types';
+import { RunFields, RunPanel } from './RunSurface';
+import { defaults, evaluators, ready, reviewers, skillMode, type Values } from './createOptions';
+import { Advanced, EvaluationMode, SkillSelection } from './CreateFields';
 
-function SkillSelection({ reviewer }: { reviewer?: string }) {
-  const form = Form.useFormInstance<Values>();
-  const mode = Form.useWatch('skill_mode', form);
-  const raw = Form.useWatch('skill_versions', form);
-  const { data, error } = useRemote<SkillListing>(reviewer === 'dsh_skill' ? '/api/skills' : undefined);
-  if (reviewer !== 'dsh_skill') return null;
-  const selected = Array.isArray(raw) ? raw : [];
-  const supported = !!data?.supported;
-  const names = new Map((data?.versions ?? []).map((version) => [version.id, version.name]));
-  const labelOf = (id: string) => names.get(id) ?? `${id.slice(0, 12)}…`;
-  // 三态都由这一个多选控件表达：未选任何版本（基线选项）→ 基线；1 个 → 单 Skill；≥2 个 → Skill 组合。
-  const shown = mode === 'skill' ? selected : [BASELINE_OPTION];
-  const options = [
-    { value: BASELINE_OPTION, label: '不加载 Skill（基线）' },
-    ...(data?.versions ?? []).map((version) => ({
-      value: version.id,
-      label: `${version.name} · ${version.id.slice(0, 12)}`,
-      disabled: !supported,
-    })),
-  ];
-  // 基线与成员集合互斥：点基线清空成员，点成员清掉基线（沿用「切换即清空」行为）。
-  const choose = (next: string[]) => {
-    const wasBaseline = form.getFieldValue('skill_mode') !== 'skill';
-    if (!wasBaseline && next.includes(BASELINE_OPTION)) {
-      form.setFieldsValue({ skill_mode: 'baseline', skill_versions: [] });
-      return;
-    }
-    const versions = next.filter((value) => value !== BASELINE_OPTION);
-    form.setFieldsValue({ skill_mode: versions.length ? 'skill' : 'baseline', skill_versions: versions });
-  };
-  return (
-    <>
-      <Form.Item name="skill_mode" hidden preserve={false} initialValue="baseline" rules={[{ required: true }]} />
-      <Form.Item name="skill_versions" hidden preserve={false} initialValue={[]} />
-      <Form.Item
-        label="Skill 选择"
-        required
-        extra="选 0 个（基线）= 无待测 Skill 基线；选 1 个 = 单 Skill；选 ≥2 个 = Skill 组合。基线与成员集合互斥，切换时清空对端。"
-      >
-        <Select
-          mode="multiple"
-          value={shown}
-          onChange={choose}
-          loading={!data && !error}
-          options={options}
-          optionFilterProp="label"
-          placeholder="选择 Skill 版本（留空则为本批次基线）"
-        />
-      </Form.Item>
-      <SkillStateHint mode={mode} selected={selected} labelOf={labelOf} />
-      {data && !data.supported && <Alert type="warning" message={data.message} />}
-      <ErrorAlert error={error} />
-    </>
-  );
-}
-function executionDescription(values: Partial<Values>) {
-  if (values.suite === 'ccrab') return '固定单例检视、DeepSeek 修复与容器测试，不使用语义裁判。';
-  if (values.reviewer === 'server_agent') return '默认等待服务端结果 60 分钟，可在高级参数调整。超时只停止本地等待，不会取消服务端任务。';
-  if (values.reviewer === 'lcr') return 'LCR 整例上限随变更文件数增加；与多模型实验的整例预算不同。';
-  return undefined;
-}
-function EvaluationMode({ suite }: { suite: string }) {
-  const form = Form.useFormInstance<Values>();
-  const unsupported = ['mcr', 'ccrab'].includes(suite);
-  return <>
-    <Form.Item name="evaluation_mode" label="测评目的" rules={[{ required: true }]}>
-      <Select onChange={(value: string) => form.setFieldValue('max_case_retries', value === 'stability' ? 0 : 1)} options={[
-        { value: 'quality', label: '检视质量：允许配置平台补救' },
-        { value: 'stability', label: '运行稳定性：平台不自动补跑', disabled: unsupported },
-      ]} />
-    </Form.Item>
-    <Alert type="info" className="section-gap" message="测评目的随批次固定，补跑不改写首次执行结果。"
-      description={unsupported ? 'MCR 多轮和 c-CRAB 修复测试暂未接入运行稳定性口径。'
-        : '稳定性模式关闭平台自动重跑、LCR 会话续跑和 DSH 压缩失败/溢出补救；保留证据恢复和原任务查询。实际运行条件仍需与线上核对。'} />
-  </>;
-}
-function ready(state: Snapshot, values: Partial<Values>) {
-  const model = state.profiles.find((p) => p.id === values.review_profile);
-  const judgeId = values.judge_profile ?? '',
-    legacy = judgeId.startsWith('legacy-judge:');
-  const judge = state.profiles.find((p) => p.id === judgeId.replace('legacy-judge:', ''));
-  return (
-    canSubmit(state) &&
-    !!model?.review_ready &&
-    (values.suite === 'ccrab' || (legacy ? !!judge?.ready : !!judge?.review_ready))
-  );
-}
-function Advanced({ suite, reviewer }: { suite: string; reviewer: string }) {
-  const form = Form.useFormInstance<Values>();
-  const stability = Form.useWatch('evaluation_mode', form) === 'stability';
-  return (
-    <Collapse
-      items={[
-        {
-          key: 'advanced',
-          label: '高级参数',
-          children: (
-            <>
-              {!['mcr', 'ccrab'].includes(suite) && (
-                <Form.Item
-                  name="timeout_minutes"
-                  label={
-                    reviewer === 'lcr'
-                      ? 'LCR 每文件任务时限（分钟）'
-                      : '每案例执行或等待时限（分钟）'
-                  }
-                  rules={[{ required: true }]}
-                >
-                  <InputNumber min={1} max={120} className="full-width" />
-                </Form.Item>
-              )}
-              {reviewer === 'lcr' && !['mcr', 'ccrab'].includes(suite) && (
-                <Form.Item
-                  name="max_case_retries"
-                  label="失败案例自动重试次数"
-                  extra="可能增加模型调用和耗时。"
-                >
-                  <InputNumber min={0} max={2} precision={0} className="full-width" disabled={stability} />
-                </Form.Item>
-              )}
-              {suite === 'mcr' && (
-                <Form.Item name="max_tokens" label="直接模型输出上限">
-                  <InputNumber min={1} max={131072} className="full-width" />
-                </Form.Item>
-              )}
-              {reviewer === 'dsh_skill' && (
-                <Form.Item name="dsh_max_output_tokens" label="DSH 单次输出上限（tokens）"
-                  initialValue={8192} preserve={false} rules={[{ required: true }]}>
-                  <InputNumber min={1} max={65536} precision={0} step={1024} className="full-width" />
-                </Form.Item>
-              )}
-            </>
-          ),
-        },
-      ]}
-    />
-  );
-}
 export function CreateRun({
-  selection,
+  selection = {},
   close,
 }: {
   selection?: { suite?: string; dataset?: string };
@@ -235,19 +23,17 @@ export function CreateRun({
   const [form] = Form.useForm<Values>();
   const values = Form.useWatch([], form) ?? {};
   const { run, busy, error, clear } = useAction();
-  const initialized = useRef<typeof selection>(undefined);
-  const ownRequest = useRequestScope(selection);
+  const initialized = useRef<string | undefined>(undefined);
+  const { suite: suiteId, dataset: datasetId } = selection;
+  const selectionKey = JSON.stringify([suiteId, datasetId]);
+  const ownRequest = useRequestScope(selectionKey);
   useEffect(() => {
-    if (!selection) {
-      initialized.current = undefined;
-      return;
-    }
-    if (initialized.current === selection) return;
-    initialized.current = selection;
+    if (initialized.current === selectionKey) return;
+    initialized.current = selectionKey;
     form.resetFields();
-    form.setFieldsValue(defaults(state, selection.suite, selection.dataset));
+    form.setFieldsValue(defaults(state, suiteId, datasetId));
     clear();
-  }, [selection, form, state, clear]);
+  }, [selectionKey, suiteId, datasetId, form, state, clear]);
   const suite = state.catalog.find((s) => s.id === values.suite),
     dataset = suite?.datasets.find((d) => d.id === values.dataset);
   const submit = (start: boolean) =>
@@ -269,14 +55,14 @@ export function CreateRun({
       }, key, 'create');
       await refresh();
       if (!current()) return;
-      close();
-      openRun(result.key, result.job_id);
+      openRun(result.key, result.job_id, 'overview');
     });
   const changeSuite = (id: string) => {
     const initial = defaults(state, id);
     form.setFieldsValue({
       suite: id,
       evaluation_mode: 'quality',
+      max_case_retries: initial.max_case_retries,
       dataset: initial.dataset,
       name: initial.name,
       reviewer: initial.reviewer,
@@ -286,87 +72,99 @@ export function CreateRun({
       skill_versions: initial.reviewer === 'dsh_skill' ? [] : undefined,
     });
   };
-  const enabled = ready(state, values) && !importBusy;
-  return (
-    <Modal
-      open={!!selection}
-      title="新建测评"
-      onCancel={close}
-      width={640}
-      destroyOnHidden
-      footer={
-        <Space>
-          <Button onClick={close}>取消</Button>
-          <Button disabled={!enabled || busy} onClick={() => void submit(false)}>
-            仅保存配置
-          </Button>
-          <Button
-            type="primary"
-            loading={busy}
-            disabled={!enabled}
-            onClick={() => void submit(true)}
-          >
-            创建并开始
-          </Button>
-        </Space>
-      }
-    >
-      <Form form={form} layout="vertical">
-        <Form.Item name="suite" label="案例集" rules={[{ required: true }]}>
-          <Select
-            options={state.catalog.map((s) => ({ value: s.id, label: s.name }))}
-            onChange={changeSuite}
-          />
-        </Form.Item>
-        <Form.Item name="dataset" label="案例范围" rules={[{ required: true }]}>
-          <Select
-            options={suite?.datasets.map((d) => ({
-              value: d.id,
-              label: `${d.name ?? d.id} · ${d.count} ${d.rounds ? `PR / ${d.rounds} 轮` : '例'}`,
-            }))}
-          />
-        </Form.Item>
-        <Form.Item name="display_name" label="测评名称（选填）">
-          <Input maxLength={80} />
-        </Form.Item>
-        <Form.Item name="name" label="测评编号">
-          <Input readOnly />
-        </Form.Item>
-        <Form.Item name="review_profile" label="被测模型" rules={[{ required: true }]}>
-          <Select
-            options={availableProfiles(state).map((p) => ({
-              value: p.id,
-              label: `${p.label} · ${p.review_model}`,
-            }))}
-          />
-        </Form.Item>
-        {values.suite !== 'ccrab' && (
-          <Form.Item name="judge_profile" label="裁判模型" rules={[{ required: true }]}>
-            <Select options={judgeChoices(state)} />
-          </Form.Item>
-        )}
-        <Form.Item name="reviewer" label="被测工具">
-          <Select options={reviewers(values.suite ?? '')}
-            onChange={(reviewer: string) => form.setFieldsValue({ timeout_minutes: reviewer === 'server_agent' ? 60 : 10, skill_mode: reviewer === 'dsh_skill' ? 'baseline' : undefined, skill_versions: reviewer === 'dsh_skill' ? [] : undefined })} />
-        </Form.Item>
-        <EvaluationMode suite={values.suite ?? ''} />
-        <SkillSelection reviewer={values.reviewer} />
-        <DshRuntimeWarning reviewer={values.reviewer} mode={state.dsh_runtime_mode} />
-        <Form.Item name="evaluator" label="评分方法">
-          <Select options={evaluators(values.suite ?? '')} />
-        </Form.Item>
-        <Advanced suite={values.suite ?? ''} reviewer={values.reviewer ?? ''} />
-        <Alert
-          className="section-gap"
-          type="info"
-          message={`${dataset?.count ?? 0} 个案例；保存配置不调用模型，创建并开始会调用模型并产生 API 用量。`}
-          description={executionDescription(values)}
-        />
-        {!enabled && (
-          <Alert type="warning" message="请准备可用的被测模型和裁判，并等待资源导入完成。" />
-        )}
-        <ErrorAlert error={error} />
-      </Form>
-    </Modal>
-  );
+  const maintenance = useRemote<{ active: boolean }>(
+    state.cluster_mode && state.access_role === 'operator' ? '/api/cos/maintenance' : undefined, 15000);
+  const warning = creationWarning(state, values, dataset, importBusy, maintenance.data?.active);
+  const enabled = !warning;
+  return <div className="run-create-page">
+    <Heading title="新建测评" description="选择案例、工具和评分方法，生成一个可独立查看的测评批次。"
+      action={<Button onClick={close}>返回批次列表</Button>} />
+    {warning && <Alert showIcon type="warning" message={warning} />}
+    <ErrorAlert error={error} />
+    <Form form={form} layout="vertical">
+      <Form.Item name="name" hidden><input type="hidden" /></Form.Item>
+      <div className="run-create-layout">
+        <div>
+          <RunPanel title="批次配置"><div className="run-form-grid">
+            <Form.Item className="run-form-wide" name="display_name" label="测评名称（选填）">
+              <Input maxLength={80} placeholder="例如：检视规则增强复测" />
+            </Form.Item>
+            <Form.Item name="suite" label="案例集" rules={[{ required: true }]}>
+              <Select options={state.catalog.map(s => ({ value: s.id, label: s.name }))} onChange={changeSuite} />
+            </Form.Item>
+            <Form.Item name="dataset" label="案例范围" rules={[{ required: true }]}>
+              <Select options={suite?.datasets.map(d => ({ value: d.id, label: d.name ?? d.id }))} />
+            </Form.Item>
+            <EvaluationMode suite={values.suite ?? ''} />
+          </div></RunPanel>
+          <RunPanel title="工具与评分"><div className="run-form-grid">
+            <Form.Item name="reviewer" label="被测工具" rules={[{ required: true }]}>
+              <Select options={reviewers(state, values.suite)} onChange={reviewer => form.setFieldsValue({
+                timeout_minutes: reviewer === 'server_agent' ? 60 : 10,
+                skill_mode: reviewer === 'dsh_skill' ? 'baseline' : undefined,
+                skill_versions: reviewer === 'dsh_skill' ? [] : undefined,
+              })} />
+            </Form.Item>
+            <Form.Item name="review_profile" label="被测模型" rules={[{ required: true }]}>
+              <Select options={availableProfiles(state).map(p => ({
+                value: p.id, label: p.label + ' · ' + p.review_model,
+              }))} />
+            </Form.Item>
+            {values.reviewer === 'dsh_skill' && <SkillSelection />}
+            <Form.Item name="evaluator" label="评分方法">
+              <Select options={evaluators(values.suite)} />
+            </Form.Item>
+            {values.suite !== 'ccrab' && <Form.Item name="judge_profile" label="裁判模型" rules={[{ required: true }]}>
+              <Select options={judgeChoices(state)} />
+            </Form.Item>}
+            {state.dsh_runtime_mode === 'pod' &&
+              <div className="run-form-wide"><DshRuntimeWarning reviewer={values.reviewer} mode={state.dsh_runtime_mode} /></div>}
+          </div></RunPanel>
+          <Advanced suite={values.suite} reviewer={values.reviewer} />
+        </div>
+        <RunPanel title="配置预览" className="run-create-preview">
+          <CreationPreview state={state} values={values} dataset={dataset} />
+          <div className="run-create-actions">
+            <Button type="primary" disabled={!enabled} loading={busy} onClick={() => void submit(true)}>创建并启动</Button>
+            <Button disabled={!enabled || busy} onClick={() => void submit(false)}>仅保存配置</Button>
+          </div>
+        </RunPanel>
+      </div>
+    </Form>
+  </div>;
+}
+
+function creationWarning(state: Snapshot, values: Values, dataset: Dataset | undefined, importing: boolean, maintenance?: boolean) {
+  if (state.access_role === 'viewer') return '当前账号只有查看权限。';
+  if (maintenance) return 'COS 正在维护，退出维护后可创建测评。';
+  if (state.cluster_mode && ['mcr', 'ccrab'].includes(values.suite)) return '当前集群支持单轮测评，多轮和修复任务可在单实例部署中执行。';
+  if (!reviewers(state, values.suite).some(tool => tool.value === values.reviewer)) return '请选择已启用的测评工具，可在资源管理中查看。';
+  if (importing) return '案例资源正在导入，完成后可创建测评。';
+  if (!dataset || state.case_assets?.ready === false) return '请先准备一个可用的案例范围。';
+  if (!state.queue_mode && state.active) return '请等待当前任务完成后再创建测评。';
+  return ready(state, values) ? '' : '请先配置可用的被测模型和裁判模型。';
+}
+
+function plannedCases(suite: string, dataset?: Dataset) {
+  if (!dataset) return '待选择';
+  if (suite === 'ccrab') return '1 例';
+  if (dataset.rounds) return dataset.count + ' PR / ' + dataset.rounds + ' 轮';
+  return dataset.count + ' 例';
+}
+
+function CreationPreview({ state, values, dataset }: { state: Snapshot; values: Values; dataset?: Dataset }) {
+  const reviewer = reviewers(state, values.suite).find(r => r.value === values.reviewer)?.label;
+  const method = evaluators(values.suite).find(e => e.value === values.evaluator)?.label;
+  const model = state.profiles.find(p => p.id === values.review_profile)?.review_model;
+  const judge = judgeChoices(state).find(p => p.value === values.judge_profile)?.model;
+  return <RunFields fields={[
+    ['测评编号', values.name && <Typography.Text code copyable>{values.name}</Typography.Text>],
+    ['案例范围', dataset ? (dataset.name || dataset.id) : '待选择'],
+    ['计划执行', <strong>{plannedCases(values.suite, dataset)}</strong>],
+    ['测评目的', values.evaluation_mode === 'stability' ? '运行稳定性' : '检视质量'],
+    ['被测工具', reviewer],
+    ['被测模型', model ?? '待选择'],
+    ['评分方法', method],
+    ...(values.suite === 'ccrab' ? [] : [['裁判模型', judge ?? '待选择'] as [string,string]]),
+  ]} />;
 }

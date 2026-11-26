@@ -21,7 +21,7 @@ async function stoppedContinue({ page, fixtures }) {
   await waitState(page, (s) => job(s, created.job_id)?.status === 'cancelled', '主动停止完成');
   const other = await createRun(page, 'slow');
   await waitState(page, (s) => job(s, other.job_id)?.step === 'review', '另一批次正在运行');
-  await page.goto('/?run=' + created.key);
+  await page.goto('/runs/detail?run=' + created.key);
   await page.getByRole('button', { name: '继续未完成案例并评分', exact: true }).click();
   const resumed = await confirmRun(page);
   assert.equal(job(await state(page), resumed.job_id).status, 'queued', '主动停止的批次不能在其他任务运行时排队续跑');
@@ -34,7 +34,7 @@ async function stoppedContinue({ page, fixtures }) {
 }
 async function editSuccess(page, model) {
   await page.goto('/models');
-  const card = page.locator('.ant-card').filter({ has: page.getByText('回归-success', { exact: true }) });
+  const card = page.getByRole('row').filter({ has: page.getByText('回归-success', { exact: true }) });
   await card.getByRole('button', { name: /编\s*辑/ }).click();
   await page.getByLabel('模型 ID', { exact: true }).fill(model);
   await page.getByRole('button', { name: '保存配置', exact: true }).click();
@@ -64,7 +64,7 @@ async function activeResources({ page, fixtures }) {
   await page.getByRole('dialog').getByText(/未结束|排队|运行|执行中/).first().waitFor();
   await closeDialog(page);
   await upload(page, '/repositories', join(fixtures, 'repository-update.zip'), '导入仓库');
-  await page.getByText(/所选文件导入完成/).waitFor({ timeout: 20000 });
+  await page.getByText(/Git 仓库已导入或更新/).waitFor({ timeout: 20000 });
   const done = await waitState(page, (s) => job(s, created.job_id)?.status === 'succeeded', '更新仓库后原任务完成');
   assert.equal(done.runs.find((r) => r.key === created.key).completed, 2);
   const versions = done.case_assets.repositories.find((r) => r.slug === 'e2e__demo').versions;
@@ -77,7 +77,7 @@ async function failedCaseRepair({ page, fixtures }) {
   const before = await readFile(join(root, 'results/demo-ok.json'), 'utf8');
   await writeFile(join(root, 'mock-upstream-recovered'), 'upstream recovered');
   await page.reload();
-  await page.getByRole('tab', { name: '概览与案例', exact: true }).click();
+  await page.getByRole('tab', { name: '概览', exact: true }).click();
   await page.getByText('分步执行、恢复与导出', { exact: true }).click();
   await select(page, '执行范围', 'demo-fail');
   await page.getByRole('switch', { name: '允许重跑所选未完成案例（可能产生费用）', exact: true }).check();
@@ -87,7 +87,7 @@ async function failedCaseRepair({ page, fixtures }) {
     s.runs.find((r) => r.key === created.key)?.completed === 2, '仅补跑失败案例');
   assert.equal(await readFile(join(root, 'results/demo-ok.json'), 'utf8'), before);
   await page.reload();
-  await page.getByRole('tab', { name: '概览与案例', exact: true }).click();
+  await page.getByRole('tab', { name: '概览', exact: true }).click();
   await page.getByText('分步执行、恢复与导出', { exact: true }).click();
   await page.getByText(/已有部分评分，覆盖 1\/2.*评分证据不可覆盖/).first().waitFor();
   assert.equal(await page.getByRole('button', { name: /评\s*分/, exact: true }).isDisabled(), true);
@@ -110,7 +110,7 @@ async function internalEndpoints({ page }) {
   await page.getByLabel('API Key', { exact: true }).fill('e2e-dummy');
   await page.getByRole('button', { name: '保存配置', exact: true }).click();
   await page.getByRole('dialog').waitFor({ state: 'hidden' });
-  const card = page.locator('.ant-card').filter({ has: page.getByText('内网模型地址验收', { exact: true }) });
+  const card = page.getByRole('row').filter({ has: page.getByText('内网模型地址验收', { exact: true }) });
   await card.getByRole('button', { name: /编\s*辑/ }).click();
   for (const invalid of ['ftp://gateway/v1', 'https://user:password@gateway/v1', 'https://gateway/v1?token=test', 'https://gateway/v1/chat/completions']) {
     await page.getByLabel('接口根地址（Base URL）', { exact: true }).fill(invalid);

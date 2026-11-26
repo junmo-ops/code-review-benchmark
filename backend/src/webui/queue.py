@@ -169,7 +169,9 @@ class DurableDashboard(Dashboard):
         out['worker_ready']=time.time()-heartbeat<15 and not self.queue.meta('recovery_required')
         out['recovery_required']=bool(self.queue.meta('recovery_required'))
         return out
-    def logs(self,id):self.sync();return super().logs(id)
+    def logs(self, job_id, *, trace_only=False):
+        self.sync()
+        return super().logs(job_id, trace_only=trace_only)
     def acknowledge_recovery(self, actor):
         self.queue.acknowledge_recovery(actor)
         if os.environ.get('BENCH_RUN_STORAGE_MODE', 'local').strip().lower() == 'cos':

@@ -1,13 +1,12 @@
+import { CatalogPanel } from '../components/CatalogPanel';
 import {
   Alert,
   App,
   Button,
-  Card,
-  Col,
+  Table,
   Form,
   Input,
   Modal,
-  Row,
   Select,
   Space,
   Switch,
@@ -102,7 +101,7 @@ export function Models() {
     <>
       <Heading
         title="模型配置"
-        description="维护模型与裁判接口；配置按现有规则持久保存，密钥不回显。"
+        description="维护检视模型和裁判模型的接口、响应方式与连接状态。"
         action={
           <Button
             type="primary"
@@ -115,31 +114,20 @@ export function Models() {
         }
       />
       <ErrorAlert error={test.error} />
-      <Row gutter={[16, 16]}>
-        {profiles.map((p) => (
-          <Col xs={24} lg={12} xl={8} key={p.id}>
-            <Card title={p.label} extra={<Tag>{p.stream_enabled ? '流式' : '非流式'}</Tag>}>
-              <p>{p.review_model}</p>
-              <p className="muted">{p.base_url ?? '接口地址保存在配置中'}</p>
-              {results[p.id] && <TestResults results={results[p.id].results} />}
-              <Space className="section-gap">
-                <Button
-                  disabled={!editable(state) || test.busy}
-                  onClick={() => void testProfile(p.id)}
-                >
-                  测试连通性
-                </Button>
-                <Button disabled={!editable(state)} onClick={() => open(p)}>
-                  编辑
-                </Button>
-                <Button danger disabled={!editable(state)} onClick={() => remove(p)}>
-                  删除
-                </Button>
-              </Space>
-            </Card>
-          </Col>
-        ))}
-      </Row>
+      <CatalogPanel title="可用配置" rows={profiles} placeholder="输入配置名称或模型 ID" searchable={row => [row.label, row.review_model, row.judge_model].join(' ')}
+        category={{ label: '模型厂商', value: row => row.provider ?? '未指定' }}>
+        {rows => <Table<Profile> rowKey="id" dataSource={rows} columns={[
+          { title: '配置名称', dataIndex: 'label' }, { title: '模型 ID', dataIndex: 'review_model' },
+          { title: '接口地址', dataIndex: 'base_url', render: value => value || '—' },
+          { title: '响应方式', render: (_, row) => <Tag>{row.stream_enabled ? '流式' : '非流式'}</Tag> },
+          { title: '连通性', render: (_, row) => results[row.id] ? <TestResults results={results[row.id].results} /> : '未测试' },
+          { title: '操作', render: (_, row) => <Space>
+            <Button type="link" disabled={!editable(state) || test.busy} onClick={() => void testProfile(row.id)}>测试连通性</Button>
+            <Button type="link" disabled={!editable(state)} onClick={() => open(row)}>编辑</Button>
+            <Button type="link" danger disabled={!editable(state)} onClick={() => remove(row)}>删除</Button>
+          </Space> },
+        ]} />}
+      </CatalogPanel>
       <Modal
         open={editing !== undefined}
         title={editing ? '编辑模型配置' : '新增模型配置'}

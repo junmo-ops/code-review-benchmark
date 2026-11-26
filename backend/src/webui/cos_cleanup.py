@@ -23,6 +23,22 @@ def register(app, dashboard):
             raise ValueError('维护状态参数无效')
         return jsonify(change(queue(), data['active']))
 
+    @app.get('/api/cos/cleanup/job')
+    def cleanup_job():
+        from scheduling.cos_cleanup_job import latest
+        return jsonify(latest(queue()))
+
+    @app.post('/api/cos/cleanup/job')
+    def start_cleanup_job():
+        from scheduling.cos_cleanup_job import start
+        current = queue()
+        data = request.get_json()
+        if not isinstance(data, dict) or data.get('kind') not in ('scan', 'delete'):
+            raise ValueError('清理操作无效')
+        if data['kind'] == 'delete' and (data.get('confirmed') is not True or not isinstance(data.get('id'), str)):
+            raise ValueError('请确认本次预览后再删除')
+        return jsonify(start(current, data['kind'], data.get('id'), app.logger, dashboard.redact)), 202
+
     @app.post('/api/cos/cleanup/scan')
     def cleanup_scan():
         from scheduling.cos_maintenance import operation

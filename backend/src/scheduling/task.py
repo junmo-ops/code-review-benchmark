@@ -9,6 +9,7 @@ from application.files import read, save
 from runner.paths import PROJECT_ROOT
 from webui.service import Dashboard
 from .config import CLUSTER_CREDENTIALS
+from . import retention
 
 
 def command(run, stage, extra=(), timeout=900):
@@ -112,8 +113,15 @@ def aggregate(payload, run):
         command(run, 'eval', timeout=ExecutionPlanner._scoring_budget(cfg, run) + 60)
     if not cfg.get('simulation'):
         command(run, 'report')
+    if retention.enabled(payload) and cfg['reviewer'] != 'lcr':
+        from reviewers.registry import get_reviewer
+        from runner.cloud import checked_instances
+        reviewer = get_reviewer(cfg['reviewer'])
+        reviewer.configure(cfg, run)
+        reviewer.write_summary(checked_instances(run / 'dataset.jsonl', cfg['suite']['id']), run)
     _cluster_report(payload, run)
-    command(run, 'export')
+    if not retention.enabled(payload):
+        command(run, 'export')
 
 
 def rescore(run):
@@ -132,6 +140,10 @@ def main():
     data = data_root(PROJECT_ROOT)
     run = data / 'runs' / payload['run_id']
     run.mkdir(parents=True, exist_ok=True)
+    if retention.enabled(payload):
+        os.environ['BENCH_RETAINED_STAGE'] = payload['stage']
+    else:
+        os.environ.pop('BENCH_RETAINED_STAGE', None)
     if payload['stage'] == 'prepare':
         initialize(payload, data, run)
     elif payload['stage'] == 'case':
@@ -157,6 +169,8 @@ def _cluster_report(payload, run):
              '| 案例 | 调度状态 | 领取次数 |', '| --- | --- | --- |']
     for row in rows:
         lines.append(f"| {row['case_id']} | {row['status']} | {row['generation']} |")
+    if any('retry_safe_id' in row for row in rows):
+        lines += ['', 'DSH 手动重试沿用批次冻结配置和每案例预算。案例执行明细展示最近一次调度；首次结果和累计已知用量见执行稳定性记录。']
     lines += ['', '各次尝试及 COS 证据摘要见 cluster-attempts.json。',
               '已发布的评分仍沿用原评分口径；实例丢失期间未记录的耗时与 Token 不做推算。']
     (run / 'cluster-execution.md').write_text('\n'.join(lines) + '\n', encoding='utf-8')

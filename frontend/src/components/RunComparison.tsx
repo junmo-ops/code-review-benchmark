@@ -1,63 +1,151 @@
-import { Alert, Button, Modal, Space, Spin, Table, Typography } from 'antd';
-import { useState } from 'react';
+import { Alert, Button, Spin, Table } from 'antd';
+import type { ReactNode } from 'react';
 import { useRemote } from '../hooks/useRemote';
-import { pct } from '../presentation';
+import { useWorkbench } from '../context';
+import { suiteName } from '../presentation';
 import { ErrorAlert } from './Common';
+import { metricNames, metricValue, scheme, evaluatorName } from '../features/workbench/data';
+import type { Batch, Metric } from '../features/workbench/data';
 import type { Run } from '../types';
+
 interface Item {
   run: Run;
-  usage: { seconds: number | null; tokens: number | null; seconds_coverage: number; tokens_coverage: number };
+  usage: {
+    seconds: number | null;
+    tokens: number | null;
+    seconds_coverage: number;
+    tokens_coverage: number;
+  };
 }
-interface Reply { items: Item[]; warnings: string[] }
-const number = (value: number | null) => value === null ? '未记录' : value.toLocaleString('zh-CN', { maximumFractionDigits: 1 });
-const metrics = [
-  { key: 'model', label: '模型', value: ({ run }: Item) => run.model },
-  { key: 'reviewer', label: 'Agent / Skill', value: ({ run }: Item) => [run.reviewer, run.skill_name, run.skill_version].filter(Boolean).join(' · ') },
-  { key: 'suite', label: '案例协议 / 评分器', value: ({ run }: Item) => `${run.suite} / ${run.evaluator}` },
-  { key: 'judge', label: '裁判模型', value: ({ run }: Item) => run.judge_model ?? '未记录' },
-  { key: 'mode', label: '测评目的', value: ({ run }: Item) => ({ quality: '检视质量', stability: '运行稳定性' } as Record<string, string>)[run.evaluation?.mode ?? ''] ?? '历史未记录' },
-  { key: 'first', label: '首次完整答卷率', value: ({ run }: Item) => pct(run.evaluation?.first_success_rate ?? undefined) },
-  { key: 'observed', label: '首次结果覆盖', value: ({ run }: Item) => run.evaluation ? `${run.evaluation.first_observed}/${run.total}` : '未知' },
-  { key: 'followups', label: '后续执行 / 恢复查询', value: ({ run }: Item) => run.evaluation ? String(run.evaluation.platform_followups) : '未知' },
-  { key: 'complete', label: '完整答卷 / 计划案例', value: ({ run }: Item) => `${run.completed}/${run.total}（${pct(run.total ? run.completed / run.total : undefined)}）` },
-  { key: 'scored', label: '纳入评分', value: ({ run }: Item) => run.scored_cases == null ? '未确认' : `${run.scored_cases} 例` },
-  { key: 'p', label: '精确率', value: ({ run }: Item) => pct(run.metrics?.precision) },
-  { key: 'r', label: '召回率', value: ({ run }: Item) => pct(run.metrics?.recall) },
-  { key: 'f1', label: 'F1', value: ({ run }: Item) => pct(run.metrics?.f1) },
-  { key: 'state', label: '状态准确率（MCR）', value: ({ run }: Item) => pct(run.metrics?.state_accuracy) },
-  { key: 'transition', label: '状态转移准确率（MCR）', value: ({ run }: Item) => pct(run.metrics?.transition_accuracy) },
-  { key: 'tests', label: '测试通过率（c-CRAB）', value: ({ run }: Item) => pct(run.metrics?.test_pass_rate) },
-  { key: 'time', label: '累计检视耗时（秒）', value: ({ usage, run }: Item) => `${number(usage.seconds)} · 覆盖 ${usage.seconds_coverage}/${run.total} 例` },
-  { key: 'tokens', label: '检视 Token（已知合计）', value: ({ usage, run }: Item) => `${number(usage.tokens)} · 覆盖 ${usage.tokens_coverage}/${run.total} 例` },
-];
-export function RunComparison({ keys, close }: { keys: string[]; close: () => void }) {
-  const [revision, setRevision] = useState(0);
-  const params = new URLSearchParams(keys.map((key) => ['key', key]));
-  params.set('revision', String(revision));
-  const result = useRemote<Reply>('/api/run-comparison?' + params.toString());
+interface Reply {
+  items: Item[];
+  warnings: string[];
+}
+type Row = { label: string; value: (item: Item) => ReactNode };
+const fmt = (n: number | null) =>
+  n === null ? '未记录' : n.toLocaleString('zh-CN', { maximumFractionDigits: 1 });
+const asBatch = (run: Run): Batch => ({ ...run, scored_cases: run.scored_cases ?? null });
+function scoreCount(run: Run) {
+  if (run.scored_cases != null) return run.scored_cases;
+  if (run.suite === 'ccrab' && run.metrics?.test_pass_rate != null) return 1;
+  return '未知';
+}
+function Matrix({ name, items, rows }: { name: string; items: Item[]; rows: Row[] }) {
   return (
-    <Modal open title="测评结果对比" width="95vw" onCancel={close} footer={<Space>
-      <Button onClick={() => setRevision((value) => value + 1)}>刷新结果</Button>
-      <Button onClick={close}>关闭</Button>
-    </Space>}>
-      <Space direction="vertical" className="full-width">
-        <Typography.Paragraph>读取各批次现有评分，不重新检视或评分，不计算共同案例分数，也不自动排名。运行中的结果可能继续变化。</Typography.Paragraph>
-        <ErrorAlert error={result.error} />
-        {!result.data && !result.error && <Spin />}
-        {result.data?.warnings.map((message) => <Alert key={message} type="warning" showIcon message={message} />)}
-        {result.data && <Table pagination={false} rowKey="key" dataSource={metrics.filter((row) => relevant(row.key, result.data!.items))}
-          scroll={{ x: 240 + result.data.items.length * 250 }}
-          columns={[{ title: '对比项', dataIndex: 'label', fixed: 'left', width: 200 },
-            ...result.data.items.map((item) => ({ title: item.run.display_name ?? item.run.name,
-              key: item.run.key, width: 250, render: (_: unknown, row: typeof metrics[number]) => row.value(item) }))]} />}
-        <Typography.Paragraph type="secondary">新模式按逐次执行记录汇总已知耗时和 Token；历史批次仍读取已保存答卷，可能不含失败和重跑成本。覆盖数表示有记录的案例数，不保证每次请求用量完整。未确认增量的续跑 Token 不累加，缺失值不按零计算。累计案例耗时不是批次总历时，不含裁判和翻译。首次完整答卷率剔除已识别平台故障和主动中断，未确认归因的失败不直接解释为 Agent 故障。</Typography.Paragraph>
-      </Space>
-    </Modal>
+    <section className="wb-panel wb-matrix">
+      <header className="wb-panel-head">
+        <h2>{name}</h2>
+      </header>
+      <Table
+        rowKey="label"
+        size="small"
+        pagination={false}
+        dataSource={rows}
+        scroll={{ x: 170 + items.length * 210 }}
+        columns={[
+          { title: '比较项', dataIndex: 'label', width: 170, fixed: 'left' },
+          ...items.map((i) => ({
+            title: i.run.display_name || i.run.name,
+            key: i.run.key,
+            render: (_: unknown, r: Row) => r.value(i),
+          })),
+        ]}
+      />
+    </section>
   );
 }
-
-function relevant(key: string, items: Item[]) {
-  if (key === 'tests') return items.some(({ run }) => run.suite === 'ccrab');
-  if (key === 'state' || key === 'transition') return items.some(({ run }) => run.suite === 'mcr');
-  return true;
+function Conditions({ items }: { items: Item[] }) {
+  const { state, openRun } = useWorkbench();
+  return (
+    <Matrix
+      name="方案和样本"
+      items={items}
+      rows={[
+        {
+          label: '批次编号',
+          value: ({ run }) => (
+            <Button type="link" onClick={() => openRun(run.key, undefined, 'report')}>
+              {run.key}
+            </Button>
+          ),
+        },
+        { label: '被测方案', value: ({ run }) => scheme(asBatch(run)) },
+        {
+          label: '案例集 / 评分方式',
+          value: ({ run }) => suiteName(state, run.suite) + ' / ' + evaluatorName(asBatch(run)),
+        },
+        { label: '裁判', value: ({ run }) => run.judge_model || '未记录' },
+        { label: '已评分 / 计划', value: ({ run }) => scoreCount(run) + ' / ' + run.total },
+      ]}
+    />
+  );
+}
+const usageRows: Row[] = [
+  { label: '检视模型', value: ({ run }) => run.model },
+  {
+    label: '测评目的',
+    value: ({ run }) =>
+      (({ quality: '检视质量', stability: '运行稳定性' }) as Record<string, string>)[
+        run.evaluation?.mode ?? ''
+      ] ?? '历史未记录',
+  },
+  {
+    label: '首次完整答卷 / 已观察',
+    value: ({ run }) =>
+      run.evaluation
+        ? run.evaluation.first_succeeded + ' / ' + run.evaluation.first_observed
+        : '未记录',
+  },
+  { label: '后续执行 / 查询', value: ({ run }) => run.evaluation?.platform_followups ?? '未记录' },
+  {
+    label: '累计检视耗时（秒）',
+    value: ({ run, usage }) =>
+      fmt(usage.seconds) + ' · 覆盖 ' + usage.seconds_coverage + '/' + run.total,
+  },
+  {
+    label: '已记录的检视 Token',
+    value: ({ run, usage }) =>
+      fmt(usage.tokens) + ' · 覆盖 ' + usage.tokens_coverage + '/' + run.total,
+  },
+];
+export function CompareResults({ keys }: { keys: string[] }) {
+  const params = new URLSearchParams(keys.map((key) => ['key', key]));
+  const query = useRemote<Reply>('/api/run-comparison?' + params.toString());
+  if (!query.data) return query.error ? <ErrorAlert error={query.error} /> : <Spin />;
+  const { items, warnings } = query.data;
+  const metrics = (Object.keys(metricNames) as Metric[]).filter((k) =>
+    items.some(({ run }) => Number.isFinite(metricValue(run, k))),
+  );
+  return (
+    <div className="wb-comparison">
+      <Alert
+        type={warnings.length > 1 ? 'warning' : 'info'}
+        showIcon
+        message="各批次使用各自已评分的样本，已评数量相同也可能对应不同案例。"
+        description={
+          warnings.length > 0 && (
+            <details>
+              <summary>查看对比条件</summary>
+              {warnings.map((w) => (
+                <div key={w}>{w}</div>
+              ))}
+            </details>
+          )
+        }
+      />
+      <Conditions items={items} />
+      <Matrix
+        name="成绩"
+        items={items}
+        rows={metrics.map((k) => ({
+          label: metricNames[k],
+          value: ({ run }) => <strong>{metricValue(run, k)?.toFixed(2) ?? '未记录'}</strong>,
+        }))}
+      />
+      <Matrix name="执行与用量" items={items} rows={usageRows} />
+      <p className="muted">
+        耗时为已记录案例之和。请同时核对覆盖数量，历史批次可能缺少部分请求用量。
+      </p>
+    </div>
+  );
 }

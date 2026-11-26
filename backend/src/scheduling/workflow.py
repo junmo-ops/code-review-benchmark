@@ -1,11 +1,16 @@
 """Atomic workflow transitions: prepare -> cases -> one scoring/report task."""
 import hashlib
 import uuid
+from application.files import now
+from . import case_retry
 from .queue import CaseQueue
 from .contracts import decode, encode, identifier, task_identity
-from .recovery import finished_status
+from .recovery import evidence, finished_status
+from .web_state import WebState
 
 TERMINAL = {'succeeded', 'failed', 'interrupted', 'cancelled'}
+DELETABLE_RUN_STATES = {'ready', 'succeeded', 'partial', 'failed', 'cancelled'}
+DELETED_RUN_PREFIX = 'deleted-run-'
 
 
 class Workflow(CaseQueue):
@@ -19,13 +24,23 @@ class Workflow(CaseQueue):
                    (self.scope, task_identity(run_id, case_id), run_id, case_id, pool, text,
                     hashlib.sha256(text.encode()).hexdigest(), attempts))
 
-    def create(self, job, specification, input_record, cases, pool, profile):
+    def create(self, job, specification, input_record, cases, pool, profile, *, resource_revision=None):
         identifier(job['key'])
         with self._locked() as (db, _):
+            if resource_revision is not None:
+                db.execute('SELECT revision FROM bench_web_state WHERE scope=%s AND name=%s',
+                           (self.scope, 'resources'))
+                resource = db.fetchone()
+                if not resource or resource['revision'] != resource_revision:
+                    raise ValueError('共享资源已更新，请刷新后重新选择 Skill 版本')
             db.execute('SELECT run_id FROM bench_scheduler_runs WHERE scope=%s AND run_id=%s',
                        (self.scope, job['key']))
             if db.fetchone():
                 raise ValueError('批次名称已存在')
+            db.execute('SELECT name FROM bench_web_state WHERE scope=%s AND name=%s',
+                       (self.scope, DELETED_RUN_PREFIX + job['key']))
+            if db.fetchone():
+                raise ValueError('该批次编号已被使用，请新建测评')
             db.execute('SELECT pool FROM bench_scheduler_pools WHERE scope=%s AND pool=%s', (self.scope, pool))
             if not db.fetchone():
                 raise ValueError('请先配置集群并发池')
@@ -40,11 +55,49 @@ class Workflow(CaseQueue):
         case_id = '__rescore__'
         plan = dict(spec=spec, history_source=source)
         with self._locked() as (db, _):
+            self._require_rescore_source(db, source)
             db.execute('INSERT INTO bench_scheduler_runs(scope,run_id,job,plan,prepared,aggregate_id,status) '
                        "VALUES(%s,%s,%s,%s,%s,%s,'scoring')",
                        (self.scope, run_id, encode(job), encode(plan), encode(prepared), task_identity(run_id, case_id)))
             payload = dict(stage='rescore', run_id=run_id, prepared=prepared, profile=job['profile'])
             self._insert_task(db, run_id, case_id, payload, pool, 3)
+
+    def _require_rescore_source(self, db, source):
+        from .history import RUN_PREFIX, STATE_PREFIX, is_history
+
+        if is_history(source):
+            db.execute('SELECT value FROM bench_web_state WHERE scope=%s AND name=%s',
+                       (self.scope, STATE_PREFIX + source.removeprefix(RUN_PREFIX)))
+            row = db.fetchone()
+            exists = bool(row and 'view' in decode(row['value']))
+        else:
+            db.execute('SELECT run_id FROM bench_scheduler_runs WHERE scope=%s AND run_id=%s', (self.scope, source))
+            exists = bool(db.fetchone())
+        if not exists:
+            raise ValueError('原测评批次已不存在，请返回列表')
+
+    def resume_rescore(self, run_id, expected_task, snapshot):
+        from .rescore import resume_snapshot
+
+        with self._locked() as (db, _):
+            db.execute('SELECT * FROM bench_scheduler_runs WHERE scope=%s AND run_id=%s', (self.scope, run_id))
+            run = db.fetchone()
+            if not run or run['aggregate_id'] != expected_task or resume_snapshot(run) != snapshot:
+                raise ValueError('评分状态或保存进度已更新，请刷新后再操作')
+            db.execute('SELECT pool FROM bench_scheduler_tasks WHERE scope=%s AND task_id=%s',
+                       (self.scope, expected_task))
+            previous = db.fetchone()
+            if not previous:
+                raise ValueError('没有找到上一次评分任务')
+            job = dict(decode(run['job']), id=uuid.uuid4().hex, action='resume_score', created_at=now())
+            case_id = '__rescore_' + job['id']
+            prepared = dict(decode(run['prepared']), snapshot=snapshot)
+            payload = dict(stage='rescore', run_id=run_id, prepared=prepared, profile=job['profile'])
+            self._insert_task(db, run_id, case_id, payload, previous['pool'], 3)
+            db.execute("UPDATE bench_scheduler_runs SET status='scoring',aggregate_id=%s,job=%s,"
+                       'updated_at=UTC_TIMESTAMP(6) WHERE scope=%s AND run_id=%s',
+                       (task_identity(run_id, case_id), encode(job), self.scope, run_id))
+        return job
 
     def _rows(self, db, run_id):
         db.execute('SELECT * FROM bench_scheduler_tasks WHERE scope=%s AND run_id=%s', (self.scope, run_id))
@@ -91,6 +144,12 @@ class Workflow(CaseQueue):
         latest = next(row for row in rows if row['task_id'] == run['aggregate_id'])
         if latest['status'] in TERMINAL:
             result = decode(latest['result'])
+            previous = decode(run['result'])
+            if not result and decode(run['plan']).get('history_source'):
+                result = evidence(latest) or previous
+            if latest['status'] != 'succeeded' and decode(run['job']).get('action') == case_retry.ACTION:
+                if (previous or {}).get('summary', {}).get('metrics'):
+                    result = previous
             cases = [row for row in rows if decode(row['payload'])['stage'] == 'case']
             status = finished_status(latest['status'], cases, (result or {}).get('summary'))
             db.execute('UPDATE bench_scheduler_runs SET result=%s,status=%s,updated_at=UTC_TIMESTAMP(6) '
@@ -120,14 +179,14 @@ class Workflow(CaseQueue):
 
     def _aggregate(self, db, run, plan, cases, action='eval'):
         case_id = '__aggregate_' + uuid.uuid4().hex
-        records = [dict(case_id=row['case_id'], status=row['status'], generation=row['generation'],
-                        attempts=self._attempt_history(db, row['task_id']),
-                        result=_evidence_pointer(row['result']), checkpoint=_evidence_pointer(row['checkpoint'])) for row in cases]
+        records = [self._case_evidence(db, row) for row in cases]
         prior = decode(run['result'])
         if action == 'eval' and (prior or {}).get('summary', {}).get('metrics'):
             action = 'report'  # Recovery must not overwrite already published scoring coverage.
         payload = dict(stage='aggregate', action=action, previous=prior, run_id=run['run_id'], prepared=decode(run['prepared']),
                        cases=records, profile=plan['profile'])
+        if any('retry_safe_id' in record for record in records):
+            payload['runtime_key'] = case_retry.runtime_key(payload['prepared']['runtime_key'])
         self._insert_task(db, run['run_id'], case_id, payload, plan['pool'], 3)
         db.execute("UPDATE bench_scheduler_runs SET status='scoring',aggregate_id=%s WHERE scope=%s AND run_id=%s",
                    (task_identity(run['run_id'], case_id), self.scope, run['run_id']))
@@ -146,6 +205,44 @@ class Workflow(CaseQueue):
                        (self.scope, run_id))
             self._advance(db, run_id)
 
+    def delete_run(self, run_id, expected_job, actor):
+        identifier(run_id)
+        keys = (self.scope, run_id)
+        with self._locked() as (db, _):
+            db.execute('SELECT job,status FROM bench_scheduler_runs WHERE scope=%s AND run_id=%s', keys)
+            run = db.fetchone()
+            if not run:
+                return False
+            if run['status'] not in DELETABLE_RUN_STATES:
+                raise ValueError('请先停止测评并等待任务结束')
+            if decode(run['job'])['id'] != expected_job:
+                raise ValueError('测评已更新，请刷新后重新确认删除')
+            db.execute('SELECT status FROM bench_scheduler_tasks WHERE scope=%s AND run_id=%s', keys)
+            if any(task['status'] not in TERMINAL for task in db.fetchall()):
+                raise ValueError('请等待该测评的任务结束后再删除')
+            db.execute('DELETE FROM bench_scheduler_attempts WHERE scope=%s AND task_id IN '
+                       '(SELECT task_id FROM bench_scheduler_tasks WHERE scope=%s AND run_id=%s)',
+                       (self.scope, *keys))
+            db.execute('DELETE FROM bench_scheduler_tasks WHERE scope=%s AND run_id=%s', keys)
+            db.execute('DELETE FROM bench_scheduler_runs WHERE scope=%s AND run_id=%s', keys)
+            WebState(self)._put(db, DELETED_RUN_PREFIX + run_id, dict(deleted_at=now(), deleted_by=actor), 0)
+        return True
+
+    def review_snapshot(self, run_id, case_id):
+        identifier(run_id)
+        with self.database.transaction() as db:
+            db.execute('SELECT plan,prepared,result FROM bench_scheduler_runs WHERE scope=%s AND run_id=%s',
+                       (self.scope, run_id))
+            row = db.fetchone()
+        if not row:
+            raise ValueError('批次不存在')
+        plan = decode(row['plan'])
+        prepared = decode(row['prepared']) or {}
+        cases = (prepared.get('summary', {}).get('cases', []) if plan.get('history_source') else plan['cases'])
+        if case_id is not None and not any(c['id'] == case_id for c in cases):
+            raise ValueError('该批次没有此案例')
+        return (decode(row['result']) or prepared).get('snapshot')
+
     def runs(self):
         with self.database.transaction() as db:
             db.execute('SELECT * FROM bench_scheduler_runs WHERE scope=%s ORDER BY created_at DESC', (self.scope,))
@@ -163,6 +260,22 @@ class Workflow(CaseQueue):
         from .recovery import requeue
         with self._locked() as (db, _):
             requeue(self, db, run_id, job, case_id, expected)
+
+    def retry_failed(self, run_id, job, expected_job):
+        with self._locked() as (db, _):
+            db.execute('SELECT * FROM bench_scheduler_runs WHERE scope=%s AND run_id=%s', (self.scope, run_id))
+            run = db.fetchone()
+            if not run or decode(run['job'])['id'] != expected_job:
+                raise ValueError('批次状态已更新，请刷新后重新确认失败案例')
+            tasks = case_retry.candidates(run, self._rows(db, run_id))
+            if not tasks:
+                raise ValueError('当前批次没有可重试的 DSH 失败案例，请刷新查看最新状态')
+            lease_attempts = 1 if decode(run['plan'])['spec'].get('evaluation_mode') == 'stability' else 3
+            for task in tasks:
+                case_retry.requeue(db, self.scope, task, lease_attempts)
+            db.execute("UPDATE bench_scheduler_runs SET status='reviewing',aggregate_id=NULL,job=%s,"
+                       'updated_at=UTC_TIMESTAMP(6) WHERE scope=%s AND run_id=%s',
+                       (encode(job), self.scope, run_id))
 
     def operate(self, run_id, job, action):
         with self._locked() as (db, _):
@@ -218,9 +331,18 @@ class Workflow(CaseQueue):
         return [{**row, 'checkpoint':_evidence_pointer(row['checkpoint']), 'result':_evidence_pointer(row['result'])}
                 for row in db.fetchall()]
 
+    def _case_evidence(self, db, row):
+        payload = decode(row['payload'])
+        record = dict(case_id=row['case_id'], status=row['status'], generation=row['generation'],
+                      attempts=self._attempt_history(db, row['task_id']),
+                      result=_evidence_pointer(row['result']), checkpoint=_evidence_pointer(row['checkpoint']))
+        if 'manual_retry' in payload:
+            record['retry_safe_id'] = payload['case']['safe_id']
+        return record
+
 
 def _evidence_pointer(value):
     value = decode(value)
     if not value:
         return None
-    return {key: value[key] for key in ('snapshot', 'log', 'archive', 'exit_code') if key in value}
+    return {key: value[key] for key in ('snapshot', 'log', 'model_trace', 'archive', 'exit_code') if key in value}

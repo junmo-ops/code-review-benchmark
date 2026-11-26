@@ -114,8 +114,49 @@ def _verify_file(content, item):
         raise ValueError('Skill 内容目录不能为链接')
 
 
+def _repair_snapshot(destination, existing, staging, uploaded):
+    if any(existing[key] != uploaded[key] for key in IDENTITY_FIELDS if key != 'archive_sha256'):
+        raise ValueError('上传内容与原 Skill 版本记录冲突')
+    archive = destination / 'package.zip'
+    if existing['archive_sha256'] == uploaded['archive_sha256']:
+        archive = staging / 'package.zip'
+    if archive.is_symlink() or not archive.is_file() or _sha256(archive) != existing['archive_sha256']:
+        raise ValueError('无法校验 Skill 原包，请重新上传该版本的原始 ZIP')
+
+    repaired = staging.parent / 'repaired'
+    repaired.mkdir()
+    shutil.copyfile(archive, repaired / 'package.zip')
+    shutil.copyfile(destination / 'manifest.json', repaired / 'manifest.json')
+    (staging / 'content').replace(repaired / 'content')
+    _verify(repaired, existing, uploaded['id'])
+
+    # The shared resource directory here is a private snapshot for this import.
+    previous = staging.parent / 'previous'
+    destination.replace(previous)
+    try:
+        repaired.replace(destination)
+    except OSError:
+        previous.replace(destination)
+        raise
+
+
+def _existing_version(destination, staging, uploaded, *, repair):
+    manifest = destination / 'manifest.json'
+    if manifest.is_symlink():
+        raise ValueError('Skill 版本记录不能为链接')
+    existing = json.loads(manifest.read_text(encoding='utf-8'))
+    try:
+        _verify(destination, existing, uploaded['id'])
+    except (OSError, ValueError):
+        if not repair:
+            raise
+        _repair_snapshot(destination, existing, staging, uploaded)
+    return existing
+
+
 def listing(dashboard):
     result = dict(supported=True, storage_mode=mode(), versions=[], unavailable=[], limits=limits())
+    result['delete_supported'] = getattr(dashboard, 'cluster_mode', False)
     for folder in sorted((_root(dashboard) / 'versions').glob('*')):
         if not IDENTIFIER.fullmatch(folder.name):
             continue
@@ -147,8 +188,8 @@ def install(dashboard, archive, progress, *, persist=True):
         destination = _version_path(dashboard, identifier)
         destination.parent.mkdir(parents=True, exist_ok=True)
         if destination.exists():
-            existing = json.loads((destination / 'manifest.json').read_text())
-            _verify(destination, existing, identifier)
+            repair = not persist and getattr(dashboard, 'shared_catalog', False)
+            existing = _existing_version(destination, staging, record, repair=repair)
             if storage:
                 _archives(dashboard, existing)
                 storage.store_version(destination, existing)

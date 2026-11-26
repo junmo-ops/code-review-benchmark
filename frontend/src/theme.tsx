@@ -21,6 +21,10 @@ function ThemeSurface({ children, dark }: { children: ReactNode; dark: boolean }
     '--bench-secondary': token.colorTextSecondary,
     '--bench-scrollbar': token.colorTextQuaternary,
     '--bench-primary': token.colorPrimary,
+    '--bench-positive': dark ? '#67c594' : '#22774e',
+    '--bench-warning': dark ? '#e5b35b' : '#975a08',
+    '--bench-negative': dark ? '#f78a89' : '#b43f3a',
+    '--bench-nav': dark ? '#243659' : '#3866fa',
     color: token.colorText,
     background: token.colorBgLayout,
     colorScheme: dark ? 'dark' : 'light',
@@ -43,14 +47,25 @@ function ThemeSurface({ children, dark }: { children: ReactNode; dark: boolean }
 }
 
 export function WorkbenchTheme({ children, nonce }: { children: ReactNode; nonce?: string }) {
-  // Each page load starts with Ant Design's default light theme.
-  const [dark, setDark] = useState(false);
+  const [dark, update] = useState(() => {
+    try { return localStorage.getItem('bench.appearance') === 'dark'; }
+    catch { return false; }
+  });
+  const setDark = (enabled: boolean) => {
+    update(enabled);
+    try { localStorage.setItem('bench.appearance', enabled ? 'dark' : 'light'); }
+    catch { /* Browsers with restricted storage keep the current session appearance. */ }
+  };
   return (
     <AppearanceContext.Provider value={{ dark, setDark }}>
       <ConfigProvider
         locale={zhCN}
         csp={nonce ? { nonce } : undefined}
-        theme={{ algorithm: dark ? theme.darkAlgorithm : theme.defaultAlgorithm }}
+        theme={{ algorithm: dark ? theme.darkAlgorithm : theme.defaultAlgorithm,
+          token: { colorPrimary: '#3866fa', borderRadius: 4, colorBgLayout: dark ? '#141923' : '#f5f7fa',
+            fontFamily: 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif' },
+          components: { Table: { cellPaddingBlock: 10, cellPaddingInline: 12 }, Card: { headerHeight: 46 } },
+        }}
       >
         <AntApp>
           <ThemeSurface dark={dark}>{children}</ThemeSurface>

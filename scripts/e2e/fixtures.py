@@ -56,16 +56,31 @@ def create(root):
     case_archive(root / 'fixtures/missing.zip', missing, '缺少提交的案例')
     (root / 'fixtures/invalid.zip').write_bytes(b'not a zip')
     skill_archives(root / 'fixtures')
+    git(repo, 'branch', 'bench_preserved', orphan)
+    public_git(repo, root, 'original/e2e/demo.git')
     repository_update(repo, root / 'fixtures/repository-update.zip')
+    public_git(repo, root, 'updated/e2e/demo.git')
     size = int(os.environ.get('E2E_LARGE_REPOSITORY_MIB', '0'))
     if size:
         large_repository(root, repo, min(256, max(1, size)))
+        public_git(root / 'fixtures/large-demo', root, 'original/e2e/large-demo.git')
+
+
+def public_git(repo, root, name):
+    target = root / 'fixtures/git-http' / name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    git(repo, 'clone', '--bare', '--no-hardlinks', str(repo), str(target))
+    git(target, 'update-server-info')
 
 
 def case_archive(path, rows, name):
     data = ''.join(json.dumps(row) + '\n' for row in rows).encode()
     manifest = dict(format='code-review-benchmark-case-config-v1', suite='aacr', name=name, repositories=sorted({row['repo'].replace('/', '__') for row in rows}),
                     files={'dataset.jsonl': {'size': len(data), 'sha256': hashlib.sha256(data).hexdigest()}})
+    source = 'cos' if os.environ.get('E2E_SKILL_COS') == '1' else 'git'
+    manifest['repository_sources'] = {slug: source for slug in manifest['repositories']}
+    if path.name == 'missing.zip':
+        manifest['repository_sources'] = {}
     with zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED) as output:
         output.writestr('manifest.json', json.dumps(manifest))
         output.writestr('dataset.jsonl', data)

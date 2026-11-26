@@ -18,7 +18,7 @@ class ExecutionPlanner:
         run_id = key.split('/')[-1]
         env = self.context.environment(profile)
         cfg = self.context.config(key) if init is None else init
-        if cfg.get('reviewer', cfg.get('reviewer_id')) in {'server_agent', 'cline_skill', 'dsh_skill'}:
+        if cfg.get('reviewer', cfg.get('reviewer_id')) in {'server_agent', 'cline_skill', 'dsh_skill', 'ocr'}:
             return self._agent_command(stage, run_id, env, cfg, init, task)
         if key.startswith('ccrab/'):
             return self._ccrab_command(stage, run_id, env, cfg)

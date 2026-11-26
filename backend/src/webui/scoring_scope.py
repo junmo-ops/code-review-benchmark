@@ -14,6 +14,22 @@ def _result_ids(data, field, expected=None):
     return ids
 
 
+def published_count(flags, total):
+    if total and len(flags) == total and all(isinstance(value, bool) for value in flags):
+        return sum(flags)
+    return None
+
+
+def published_score_count(row):
+    if not row.get('metrics'):
+        return 0
+    if row.get('scored_cases') is not None:
+        return row['scored_cases']
+    if row.get('suite') == 'ccrab' and 'test_pass_rate' in row['metrics']:
+        return 1
+    return published_count([case.get('scored') for case in row.get('cases', [])], row.get('total'))
+
+
 def scored_case_ids(folder):
     try:
         return _read_scored_case_ids(folder)

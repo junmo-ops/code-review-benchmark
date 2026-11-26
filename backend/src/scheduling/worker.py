@@ -12,8 +12,11 @@ import threading
 import time
 import uuid
 from application.files import read, save
+from runner import model_trace
+from runner.evaluation import MANUAL_CASE_RETRY_ENV
 from runner.paths import PROJECT_ROOT
 from runner.runtime import data_root, config_root
+from . import case_retry, retention
 from .contracts import LeaseLost
 from .execution import LeaseGuard
 from .settings import services
@@ -25,18 +28,27 @@ def _restore(store, payload, checkpoint, data):
         store.restore(payload['input'], data / 'input')
     else:
         store.restore(payload['prepared']['snapshot'], run)
+    if 'manual_retry' in payload:
+        case_retry.restore_observations(store, run, payload['case'], payload['manual_retry'])
     if payload['stage'] == 'aggregate':
-        if payload.get('previous') and payload['previous'].get('snapshot'):
-            store.restore(payload['previous']['snapshot'], run)
-        for case in payload['cases']:
-            record = case['result'] or case['checkpoint']
-            if record and record.get('snapshot'):
-                store.restore(record['snapshot'], run)
-        save(run / 'cluster-attempts.json', payload['cases'])
+        _restore_aggregate(store, payload, run)
     if checkpoint and checkpoint.get('snapshot'):
         store.restore(checkpoint['snapshot'], run)
     run.mkdir(parents=True, exist_ok=True)
     return run
+
+
+def _restore_aggregate(store, payload, run):
+    previous = (payload.get('previous') or {}).get('snapshot')
+    if previous:
+        store.restore(previous, run)
+    for case in payload['cases']:
+        if safe_id := case.get('retry_safe_id'):
+            case_retry.clear_previous_case(run, safe_id)
+        record = case['result'] or case['checkpoint']
+        if record and record.get('snapshot'):
+            store.restore(record['snapshot'], run)
+    save(run / 'cluster-attempts.json', payload['cases'])
 
 
 def _environment(payload, data):
@@ -52,6 +64,7 @@ def _environment(payload, data):
     env.update(BENCH_DATA_ROOT=str(data), BENCH_CONFIG_ROOT=str(config_root(PROJECT_ROOT)),
                BENCH_CLUSTER_TASK='1', BENCH_CLUSTER_BARRIER=str(data / 'checkpoint.request'),
                PYTHONUNBUFFERED='1', PYTHONUTF8='1')
+    env[MANUAL_CASE_RETRY_ENV] = '1' if 'manual_retry' in payload else '0'
     return env
 
 
@@ -63,15 +76,47 @@ def _tail(path):
         return stream.read(200000).decode('utf-8', 'replace')
 
 
-def _snapshot(store, run, log, app):
+def _snapshot(store, run, log, app, payload, *, final=False):
+    if retention.enabled(payload):
+        trace = model_trace.select_log(_tail(model_trace.log_path(log)), True)
+        return dict(retention=retention.FORMAT, snapshot=retention.capture(store, run, payload, final=final),
+                    log_tail=app.redact(model_trace.select_log(_tail(log), False))[-8000:],
+                    trace_tail=app.redact(trace)[-16000:])
     # The task log exposed to users is always redacted; credentials live outside the run.
     target = run / 'cluster-execution.log'
     text = _tail(log)
     target.write_text(app.redact(text[-200000:]), encoding='utf-8')
-    return {'snapshot': store.capture(run), 'log': store.put(target)}
+    # The attempt's maintenance ticket protects already published chunks during capture.
+    record = {'snapshot': store.capture(run, chunk_large=True), 'log': store.put(target)}
+    record.update(_trace_checkpoint(store, log, app))
+    return record
 
 
-def _monitor(process, store, run, data, log, guard, stop, app, *, resource=False):
+def _trace_checkpoint(store, log, app):
+    try:
+        text = model_trace.select_log(_tail(model_trace.log_path(log)), True)
+        if not text:
+            return {'model_trace': None}
+        target = log.parent / 'model-trace-checkpoint.log'
+        target.write_text(app.redact(text), encoding='utf-8')
+        return {'model_trace': store.put(target)}
+    except Exception as error:
+        print('模型追踪日志暂未保存：' + type(error).__name__, flush=True)
+        return {}
+
+
+def _restore_trace(store, log, checkpoint):
+    if checkpoint and checkpoint.get('trace_tail'):
+        model_trace.log_path(log).write_text(checkpoint['trace_tail'], encoding='utf-8')
+    elif checkpoint and checkpoint.get('model_trace'):
+        try:
+            store.get(checkpoint['model_trace'], model_trace.log_path(log))
+        except Exception as error:
+            print('模型追踪日志暂未恢复：' + type(error).__name__, flush=True)
+
+
+def _monitor(process, store, run, data, log, guard, stop, app, payload):
+    resource = payload['stage'] == 'resource'
     checkpoint_at, acknowledged = 0, ''
     request = data / 'checkpoint.request'
     deadline = time.monotonic() + 172800
@@ -83,7 +128,7 @@ def _monitor(process, store, run, data, log, guard, stop, app, *, resource=False
         barrier = token and token != acknowledged
         interval = 5 if resource else 30
         if barrier or time.monotonic() - checkpoint_at > interval:
-            record = _resource_checkpoint(store, data, log, app) if resource else _snapshot(store, run, log, app)
+            record = _resource_checkpoint(store, data, log, app) if resource else _snapshot(store, run, log, app, payload)
             guard.checkpoint(record)
             checkpoint_at = time.monotonic()
             if barrier:
@@ -111,6 +156,8 @@ def _process(payload, data, run, log, store, guard, stop, app):
     request = data / 'task.json'
     save(request, payload)
     env = _task_environment(payload, data)
+    if not resource:
+        env[model_trace.LOG_ENV] = str(model_trace.log_path(log))
     options = {'creationflags': subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == 'nt' else {'start_new_session': True}
     module = 'scheduling.resource_task' if resource else 'scheduling.task'
     with log.open('w', encoding='utf-8') as output:
@@ -120,7 +167,7 @@ def _process(payload, data, run, log, store, guard, stop, app):
         process = subprocess.Popen([sys.executable, '-m', module, str(request)], cwd=PROJECT_ROOT,
                                    env=env, stdout=output, stderr=subprocess.STDOUT, **options)
         try:
-            _monitor(process, store, run, data, log, guard, stop, app, resource=resource)
+            _monitor(process, store, run, data, log, guard, stop, app, payload)
         finally:
             if process.poll() is None:
                 terminate(process)
@@ -132,14 +179,32 @@ def _result(payload, store, run, data, log, app):
         path = data / 'resource-result.json'
         record = read(path) if path.exists() else {'error': '资源子进程未返回结果，请查看 Worker 日志'}
         return dict(record, **_resource_checkpoint(store, data, log, app))
-    record = _snapshot(store, run, log, app)
+    record = _snapshot(store, run, log, app, payload, final=True)
+    if retention.enabled(payload) and payload['stage'] in {'aggregate', 'rescore'}:
+        record['retained_export'] = True
     summary = data / 'task-summary.json'
     if summary.exists():
-        record['summary'] = read(summary)
+        view = read(summary)
+        if retention.enabled(payload):
+            _retained_summary(view, payload, store.manifest(record['snapshot']))
+        record['summary'] = view
     archive = run.parent / (run.name + '-results.tar.gz')
-    if archive.exists():
+    if not retention.enabled(payload) and archive.exists():
         record['archive'] = store.put(archive)
     return record
+
+
+def _retained_summary(view, payload, files):
+    if payload['stage'] == 'case':
+        view['cases'] = [row for row in view['cases'] if row['id'] == payload['case']['id']]
+        view.pop('evaluation', None)
+        view['artifacts'] = []
+    else:
+        from runner.evidence import REPORT_FILES, classify_report_artifacts
+        names = [name for name in files if Path(name).suffix in {'.md', '.json', '.jsonl', '.txt', '.log', '.patch'}
+                 and Path(name).name not in {'dataset.jsonl', 'run-config.json'}]
+        names.sort(key=lambda name: (name not in REPORT_FILES, name))
+        view['artifacts'] = classify_report_artifacts([dict(path=name, size=files[name]['size']) for name in names[:1500]])
 
 
 def _execute(queue, store, lease, settings, stop):
@@ -155,6 +220,7 @@ def _execute(queue, store, lease, settings, stop):
             run = data if payload['stage'] == 'resource' else _restore(store, payload, lease.checkpoint, data)
             app = Dashboard(load_jobs=False)
             log = data / 'process.log'
+            _restore_trace(store, log, lease.checkpoint)
             code = _process(payload, data, run, log, store, guard, stop, app)
             record = _result(payload, store, run, data, log, app)
             record.update(exit_code=code, runtime_key=payload['runtime_key'])
@@ -221,10 +287,13 @@ def _runtimes():
     from .rescore import RUNTIME as RESCORE_RUNTIME
     from .settings import runtime_key
     from .resources import RUNTIME
-    keys = [RUNTIME, RESCORE_RUNTIME]
+    keys = [RUNTIME, RESCORE_RUNTIME, retention.PREFIX + RESCORE_RUNTIME]
     for reviewer in ('lcr', 'server_agent', 'dsh_skill'):
         try:
-            keys.append(runtime_key(reviewer))
+            key = runtime_key(reviewer)
+            keys.extend([key, retention.PREFIX + key])
+            if reviewer == 'dsh_skill':
+                keys.extend(case_retry.runtime_key(version) for version in (key, retention.PREFIX + key))
         except (OSError, ValueError, RuntimeError):
             print('本实例未提供被测工具：' + reviewer, flush=True)
     return keys

@@ -101,7 +101,7 @@ async function realQueue({ page, fixtures }) {
     boundary: 'Original AACR 50 cases and complete local Git histories; LCR and judge simulated' }, null, 2));
 }
 async function continueRun(page, key) {
-  await page.goto('/?run=' + key);
+  await page.goto('/runs/detail?run=' + key);
   await page.getByRole('button', { name: '继续未完成案例并评分', exact: true }).click();
   const response = page.waitForResponse((r) => r.url().endsWith('/api/jobs') && r.request().method() === 'POST');
   await page.getByRole('dialog').last().getByRole('button', { name: '开始执行', exact: true }).click();
@@ -119,7 +119,7 @@ async function realRecovery({ page, fixtures, restart }, kill = false) {
   assert.equal(job(snapshot, created.job_id).status, 'running');
   if (kill) {
     await restart();
-    await page.goto('/?run=' + created.key);
+    await page.goto('/runs/detail?run=' + created.key);
     await waitState(page, (s) => s.recovery_required && job(s, created.job_id)?.status === 'interrupted', '真实仓库容器重启后记录恢复');
     assert.equal((await state(page)).jobs.filter((j) => j.status === 'running').length, 0);
   } else {

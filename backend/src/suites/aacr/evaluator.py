@@ -3,7 +3,7 @@ import asyncio,hashlib,json,os,sys
 from types import SimpleNamespace
 from runner.storage import ROOT,save,safe_json
 from .evaluation_resume import prepare_scope, prepare_state, evaluate_rounds
-from .judge_transport import JudgeTransport, REQUEST_TIMEOUT, RETRY_DELAYS
+from .judge_transport import JudgeTransport, REQUEST_TIMEOUT, RETRY_DELAYS, RETRY_HTTP_STATUSES
 from .upstream import activate
 activate()
 from schema import load_instances
@@ -80,7 +80,8 @@ def _save_audit(run, config, records, status):
     save(run / 'judge-audit.json', dict(status=status, mock=False, judge_model=os.environ['JUDGE_MODEL'],
          judge_usage_only=usage, judge_usage_coverage=coverage,
          requests=records, semantic_matches=[], eval_rounds=config.get('eval_rounds', 3),
-         transport=dict(request_timeout_seconds=REQUEST_TIMEOUT, retry_delays_seconds=list(RETRY_DELAYS))))
+         transport=dict(request_timeout_seconds=REQUEST_TIMEOUT, retry_delays_seconds=list(RETRY_DELAYS),
+                        retry_http_statuses=sorted(RETRY_HTTP_STATUSES))))
 
 
 def _usage_summary(records):

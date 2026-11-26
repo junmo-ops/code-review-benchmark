@@ -47,7 +47,7 @@ async function inspectRestored(page, data, entry) {
     ? `Skill 组合（${memberCount} 个成员`
     : (entry.cfg.skill_versions?.[0] ?? entry.cfg.skill_version);
   assert.ok(visible, '恢复条目缺少报告可见标记');
-  await page.goto(`/?run=${entry.key}&tab=report`);
+  await page.goto(`/runs/detail?run=${entry.key}&tab=report`);
   await page.getByText(visible, { exact: false }).first().waitFor();
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: '下载完整报告', exact: true }).click();
@@ -64,11 +64,12 @@ async function inspectRestored(page, data, entry) {
   const execution = JSON.parse(await readFile(join(root, 'raw/demo-ok.execution.json'), 'utf8'));
   const command = execution.command_without_credentials;
   await assert.rejects(stat(resolve(command[command.indexOf('/work') - 1], '..')), { code: 'ENOENT' });
-  await page.goto(`/?run=${entry.key}&tab=overview`);
+  await page.goto(`/runs/detail?run=${entry.key}&tab=overview`);
   await page.getByText('分步执行、恢复与导出', { exact: true }).click();
   await select(page, '执行范围', 'demo-ok');
   const response = page.waitForResponse((r) => r.url().endsWith('/api/jobs') && r.request().method() === 'POST');
   await page.getByRole('button', { name: '从已有输出恢复结果', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: '开始执行', exact: true }).click();
   const recovered = await (await response).json();
   await waitState(page, (s) => job(s, recovered.job_id)?.status === 'succeeded', 'COS 恢复后原批次零调用恢复');
   assert.deepEqual(JSON.parse(await readFile(join(root, 'results/demo-ok.json'), 'utf8')), entry.answer);

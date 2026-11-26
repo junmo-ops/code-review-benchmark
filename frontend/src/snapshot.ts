@@ -9,10 +9,15 @@ function rows(value: Record<string, unknown>, name: string): Record<string, unkn
   if (!Array.isArray(entries) || !entries.every(record)) throw invalid();
   return entries;
 }
+function validTool(tool: Record<string, unknown>) {
+  return typeof tool.id === 'string' && typeof tool.label === 'string' && typeof tool.enabled === 'boolean'
+    && Array.isArray(tool.suites) && tool.suites.every(suite => typeof suite === 'string');
+}
 export function parseSnapshot(value: unknown): Snapshot {
   if (!record(value)) throw invalid();
   const catalog = rows(value, 'catalog'), runs = rows(value, 'runs'), comparisons = rows(value, 'comparisons');
   const profiles = rows(value, 'profiles'), jobs = rows(value, 'jobs');
+  if (!rows(value, 'reviewer_tools').every(validTool)) throw invalid();
   if (!catalog.every((suite) => typeof suite.id === 'string' && Array.isArray(suite.datasets))) throw invalid();
   if (!runs.every((run) => typeof run.key === 'string' && Array.isArray(run.cases) && Array.isArray(run.artifacts))) throw invalid();
   if (!comparisons.every((item) => typeof item.key === 'string' && (item.report === undefined || (record(item.report) && Array.isArray(item.report.groups))))) throw invalid();

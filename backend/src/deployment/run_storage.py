@@ -13,6 +13,7 @@ import time
 import uuid
 from datetime import datetime, timezone
 
+from runner.model_trace import LOG_SUFFIX
 from runner.runtime import data_root
 
 from runner.paths import PROJECT_ROOT as ROOT
@@ -160,7 +161,8 @@ class RunDataStorage:
             return
         for path in sorted(jobs.iterdir()):
             if path.is_file() and not path.is_symlink() and path.suffix in {'.json', '.log'}:
-                group = 'jobs/' + path.stem
+                job_id = path.name.removesuffix(LOG_SUFFIX) if path.name.endswith(LOG_SUFFIX) else path.stem
+                group = 'jobs/' + job_id
                 if self._safe_group(group):
                     yield group, path
 

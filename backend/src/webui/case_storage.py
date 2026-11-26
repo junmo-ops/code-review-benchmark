@@ -18,6 +18,9 @@ ARCHIVE_ID = re.compile(r'^[a-f0-9]{64}$')
 
 
 def mode():
+    # An explicitly local store needs no COS connection profile.
+    if os.environ.get('BENCH_CASE_STORAGE_MODE', '').strip().lower() == 'local':
+        return 'local'
     return _settings()[0]
 
 

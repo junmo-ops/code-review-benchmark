@@ -1,11 +1,13 @@
 """Frozen evaluation intent and append-only execution observations."""
 from datetime import datetime, timezone
 import json
+import os
 import time
 import uuid
 from .storage import save
 
 MODES = {'quality': '检视质量', 'stability': '运行稳定性'}
+MANUAL_CASE_RETRY_ENV = 'BENCH_MANUAL_CASE_RETRY'
 
 
 def mode(value=None):
@@ -52,11 +54,12 @@ def observe(cfg, run, case_id, invoke, *, kind='execute', redact=str):
     folder = run / 'evaluation-attempts' / case_id
     folder.mkdir(parents=True, exist_ok=True)
     previous = sorted(folder.glob('*.json'))
-    # Evidence created by an older runtime cannot become a new "first" execution.
-    legacy = not previous and (run / 'raw' / (case_id + '.execution.json')).exists()
+    manual = os.environ.get(MANUAL_CASE_RETRY_ENV) == '1'
+    # A follow-up without a saved predecessor must not become a new first result.
+    legacy = not previous and (manual or (run / 'raw' / (case_id + '.execution.json')).exists())
     path = folder / (datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ') + '-' + uuid.uuid4().hex + '.json')
     record = dict(status='running', kind=kind, legacy_predecessor=legacy,
-                  trigger=('manual_reexecution' if previous else 'initial') if kind == 'execute' else kind,
+                  trigger=('manual_reexecution' if previous or manual else 'initial') if kind == 'execute' else kind,
                   started_at=datetime.now(timezone.utc).isoformat())
     save(path, record)
     started, result = time.monotonic(), None
@@ -152,6 +155,11 @@ def report(run, cfg, case_ids):
                  'timeout_minutes', 'case_jobs', 'concurrency', 'max_case_retries', 'lcr_options',
                  'case_execution_policy', 'dsh_policy')}, ensure_ascii=False, sort_keys=True) + '`',
              '运行条件以冻结配置为准，未验证与线上一致；缺失数据不按零统计，强杀留下的 running 记录不算已完成。', '']
+    if cfg.get('reviewer') == 'ocr':
+        version = cfg['tool_hashes']['version']
+        options = json.dumps(cfg['ocr_options'], ensure_ascii=False, sort_keys=True)
+        mode = '流式' if cfg['ocr_stream'] else '非流式'
+        lines[2:2] = [f'被测工具：OpenCodeReview v{version}，{mode}。执行参数：`{options}`。', '']
     target = run / 'report.zh-CN.md'
     if target.exists():
         content = target.read_text(encoding='utf-8').split('\n<!-- evaluation-summary -->')[0]

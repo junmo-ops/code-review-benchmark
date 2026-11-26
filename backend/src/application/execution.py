@@ -5,6 +5,7 @@ import subprocess
 import threading
 import time
 from .files import now
+from runner import model_trace
 
 
 def remote_wait_message(run, task, started):
@@ -42,6 +43,7 @@ class JobExecutor:
         cmd, env, limit = self.context.command(job['key'], stage, job['profile'], task,
                                        bool(request.get('retry')), init)
         env['PYTHONUTF8'] = '1'
+        env[model_trace.LOG_ENV] = str(model_trace.log_path(log.name))
         log.write(f'\n[{now()}] {stage + (" · " + task if task else "")}\n'
                   + self.context.redact(' '.join(cmd)) + '\n')
         process = None

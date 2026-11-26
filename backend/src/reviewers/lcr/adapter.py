@@ -75,10 +75,10 @@ def _check_budget(result):
         raise ValueError('budget_exceeded：Token 预算耗尽；部分结果已保留，不自动重试')
 
 
-def convert(item, result):
+def convert(item, result, *, reviewer="lcr", model=None, complete_states=("success", "completed")):
     state = result.get("status")
     _check_budget(result)
-    if state not in ("success", "completed"):
+    if state not in complete_states:
         raise ValueError(f"状态 {state!r}；请检查原始结果，不将部分成功计入完整答卷")
     if any(isinstance(w, dict) and w.get("type") == "subtask_error" for w in (result.get("warnings") or [])):
         raise ValueError("结果含逐文件失败，不作为完整答卷")
@@ -93,13 +93,13 @@ def convert(item, result):
     adapted = [_convert_comment(index, comment) for index, comment in enumerate(comments, 1)]
     return {"instance_id": item.instance_id, "repo": item.repo,
             "base_commit": item.base_commit, "head_commit": item.head_commit,
-            "reviewer": "lcr", "ocr_exit_code": 0,
+            "reviewer": reviewer, "ocr_exit_code": 0,
             "review": {"status": "complete", "comments": adapted,
                        "summary": summary,
                        "tool_calls": result.get("tool_calls"),
                        "session_id": result.get("session_id"),
-                       "llm": {"model": os.getenv("LCR_LLM_MODEL", "请参阅 run-config.json")}},
-            "conversion": "LCR filePath/startLine/endLine/description+fixSuggestion -> official reviewer fields; raw JSON retained"}
+                       "llm": {"model": model or os.getenv("LCR_LLM_MODEL", "请参阅 run-config.json")}},
+            "conversion": f"{reviewer.upper()} filePath/startLine/endLine/description+fixSuggestion -> official reviewer fields; raw JSON retained"}
 
 
 def _valid_location(path, line, end):
@@ -390,7 +390,11 @@ def _resume_id_from_saved_logs(run, safe_id):
         stderr = (folder / (safe_id + ".stderr.txt")).read_text(encoding="utf-8", errors="replace")
         stdout = (folder / (safe_id + ".stdout.json")).read_text(encoding="utf-8", errors="replace")
     except OSError:
-        return None
+        saved = folder / (safe_id + ".resume-session.json")
+        if not saved.is_file():
+            return None
+        value = json.loads(saved.read_text(encoding="utf-8"))
+        return value if isinstance(value, str) and re.fullmatch(r"[0-9a-fA-F-]{36}", value) else None
     return _resume_id_from_output(stdout, stderr)
 
 
@@ -585,9 +589,13 @@ def local_runtime_path():
 
 def tool_identity():
     runtime_path = local_runtime_path()
-    if not runtime_path.exists() and platform.system() in {'Windows', 'Darwin'}:
-        from .runtime import local_identity
-        return local_identity(ROOT)
+    if platform.system() in {'Windows', 'Darwin'}:
+        from .runtime import local_identity, local_paths
+        from .options import check_review_flags
+        binary, _ = local_paths(ROOT)
+        check_review_flags(binary)
+        if not runtime_path.exists():
+            return local_identity(ROOT)
     return _legacy_tool_identity()
 
 

@@ -4,10 +4,14 @@ from pathlib import Path
 import tempfile
 import uuid
 from application.files import now, read
+from runner import model_trace
+from runner.evidence import classify_report_artifacts
 from webui.service import Dashboard, ROOT
+from . import case_retry, retention
 from .settings import concurrency_limit, services
 from .contracts import identifier
 from .history import RunHistory, is_history
+from .workflow import DELETABLE_RUN_STATES
 
 
 class ClusterQueries:
@@ -15,17 +19,23 @@ class ClusterQueries:
         self.app = app
 
     def all(self, details=False):
-        runs = [self.app.describe(row['run_id']) for row in self.app.records.values()]
+        runs = [self.app.describe(row['run_id'], row=row) for row in self.app.records.values()]
         return sorted(runs + self.app.history.views(), key=lambda row: row['created'], reverse=True)
 
     def detail(self, key):
         if is_history(key):
             return self.app.history.detail(key)
-        if key not in self.app.records:
+        row = self.app.records.get(key)
+        if row is None:
             return None
-        from .rescore import blocked_reason
-        view = self.app.describe(key)
-        return dict(view, rescore_blocked_reason=blocked_reason(view))
+        from .rescore import blocked_reason, resume_snapshot
+        tasks = () if row['plan'].get('history_source') else self.app.queue.tasks(key)
+        view = self.app.describe(key, tasks=tasks, row=row)
+        count = len(case_retry.candidates(row, tasks))
+        return dict(view, rescore_blocked_reason=blocked_reason(view),
+                    can_resume_score=bool(resume_snapshot(row)),
+                    delete_revision=row['job']['id'] if row['status'] in DELETABLE_RUN_STATES else None,
+                    retry_failed=dict(count=count, job_id=row['job']['id']) if count else None)
 
     def page(self, page=1, page_size=10, suite='', search=''):
         if type(page) is not int or page < 1 or not 1 <= page_size <= 100:
@@ -75,10 +85,12 @@ class ClusterDashboard(Dashboard):
         self.active = next((job['id'] for job in self.jobs.values() if job['status'] == 'running'), None)
 
     def enqueue(self, job, request, spec):
-        job['display_name'] = request.get('display_name') or job['key']
+        job['display_name'] = request.get('display_name') or job.get('display_name') or job['key']
         if spec is None:
             if request['action'] == 'recover':
                 self._recover(job, request.get('task'))
+            elif request['action'] == case_retry.ACTION:
+                self.queue.retry_failed(job['key'], job, request.get('expected_job'))
             else:
                 self.queue.operate(job['key'], job, request['action'])
         else:
@@ -103,7 +115,8 @@ class ClusterDashboard(Dashboard):
         if spec['suite'] in {'mcr', 'ccrab'} or spec['reviewer'] == 'cline_skill':
             raise ValueError('集群当前支持单轮 LCR、服务端 Agent 和 DSH；多轮/修复任务使用单实例部署')
         from .settings import runtime_key
-        spec = dict(spec, case_jobs=1, cluster_runtime=runtime_key(spec['reviewer']))
+        spec = dict(spec, case_jobs=1, cluster_runtime=retention.PREFIX + runtime_key(spec['reviewer']))
+        resource_revision = self.web_catalog.versions['resources'] if spec.get('skill_versions') else None
         dataset = self.dataset_path(spec['dataset'])
         items = checked_instances(dataset, spec['suite'])
         if any(item.instance_id.startswith('__') for item in items):
@@ -120,12 +133,15 @@ class ClusterDashboard(Dashboard):
             _copy_skills(self, spec, target)
             record = self.store.capture(target)
         pool = self.cluster['pool']
-        self.queue.create(job, spec, record, cases, pool, profile)
+        self.queue.create(job, spec, record, cases, pool, profile, resource_revision=resource_revision)
 
     def submit(self, request):
         if request.get('action') == 'rescore':
             from .rescore import submit
             return submit(self, request)
+        if request.get('action') == 'resume_score':
+            from .rescore import resume
+            return resume(self, request)
         if is_history(request.get('key')):
             raise ValueError('请从批次详情选择裁判并提交评分')
         self.sync()
@@ -143,9 +159,9 @@ class ClusterDashboard(Dashboard):
             return self.enqueue(job, request, None)
         return super().submit(request)
 
-    def describe(self, key, *, tasks=None):
+    def describe(self, key, *, tasks=None, row=None):
         identifier(key)
-        row = self.records[key]
+        row = row if row is not None else self.records[key]
         spec, job = row['plan']['spec'], row['job']
         result = row['result'] or row['prepared'] or {}
         value = dict(result.get('summary') or {})
@@ -165,7 +181,7 @@ class ClusterDashboard(Dashboard):
                      cluster_status=row['status'], distributed=True)
         value.setdefault('status', 'pending')
         value.setdefault('metrics', {})
-        value.setdefault('artifacts', [])
+        value['artifacts'] = classify_report_artifacts(value.get('artifacts', []))
         if row['status'] in {'partial', 'failed', 'cancelled'}:
             value['status'] = 'partial_scored' if value['metrics'] else row['status']
         if row['status'] in {'reviewing', 'scoring'}:
@@ -180,9 +196,7 @@ class ClusterDashboard(Dashboard):
                      run_storage={'enabled':True, 'status':'ready', 'message':'MySQL 调度 / COS 逐次证据持久化'})
         return value
 
-    def materialize(self, key):
-        if is_history(key):
-            return self.history.materialize_export(key)
+    def _published(self, key):
         identifier(key)
         self.sync()
         row = self.records.get(key)
@@ -191,55 +205,113 @@ class ClusterDashboard(Dashboard):
         record = row['result'] or row['prepared']
         if not record or not record.get('snapshot'):
             raise ValueError('批次尚未生成可下载文件')
-        destination = super().run_dir(key)
+        return record
+
+    def export_file(self, key):
+        from .history import package_run
+        if is_history(key):
+            folder = self.history.materialize_export(key)
+            return folder.with_name(folder.name + '-results.tar.gz')
+        record = self._published(key)
+        digest = record['snapshot']['sha256']
+        identifier(digest, 64)
+        if not record.get('archive') and not record.get('retained_export'):
+            raise ValueError('批次尚未生成可下载的结果')
+        directory = self.data / 'cluster-exports' / digest
+        archive = directory / (key + '-results.tar.gz')
+        directory.mkdir(parents=True, exist_ok=True)
         with self.lock:
-            marker = destination / '.cluster-snapshot'
-            digest = record['snapshot']['sha256']
-            if not marker.exists() or marker.read_text() != digest:
-                self.store.restore(record['snapshot'], destination)
-                marker.write_text(digest)
+            if archive.is_file():
+                return archive
             if record.get('archive'):
-                self.store.get(record['archive'], destination.parent / (key + '-results.tar.gz'))
-        return destination
+                self.store.get(record['archive'], archive)
+            else:
+                with tempfile.TemporaryDirectory(dir=directory) as temporary:
+                    stage = Path(temporary) / key
+                    self.store.restore(record['snapshot'], stage)
+                    package_run(stage)
+                    stage.with_name(archive.name).replace(archive)
+        return archive
 
     def artifact(self, key, relative):
         if is_history(key):
             return self.history.artifact(key, relative)
-        self.materialize(key)
-        return super().artifact(key, relative)
+        from .artifacts import safe_path
+        name = safe_path(relative)
+        if name.suffix not in {'.md', '.json', '.jsonl', '.txt', '.patch', '.log'} or name.name in {'dataset.jsonl', 'run-config.json'}:
+            raise ValueError('文件不在此批次可查看的证据清单中')
+        return self._read_published(key, relative, as_text=True)
+
+    def _read_published(self, key, name, *, as_text=False):
+        files = self.store.manifest(self._published(key)['snapshot'])
+        if name not in files:
+            raise ValueError('文件不在此批次可查看的证据清单中')
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / 'artifact'
+            self.store.get(files[name], path)
+            if not as_text:
+                return read(path)
+            with path.open('rb') as stream:
+                raw = stream.read(1024 * 1024)
+            return dict(text=self.redact(raw.decode('utf-8', 'replace')), truncated=path.stat().st_size > len(raw))
 
     def config(self, key):
         if is_history(key):
             return self.history.config(key)
-        return super().config(key)
+        return self._read_published(key, 'run-config.json')
 
     def run_dir(self, key):
         if is_history(key):
             return self.history.run_dir(key)
         return super().run_dir(key)
 
-    def logs(self, job_id):
+    def logs(self, job_id, *, trace_only=False):
         self.sync()
         if job_id not in self.jobs:
             raise ValueError('任务不存在')
         key = self.jobs[job_id]['key']
         output = []
-        for task in self.queue.tasks(key):
-            record = task['result'] or task['checkpoint'] or {}
-            output.append(task['case_id'] + '：' + task['status'])
-            if record.get('log'):
-                with tempfile.TemporaryDirectory() as temporary:
-                    path = Path(temporary) / 'log'
-                    self.store.get(record['log'], path)
-                    output.append(path.read_text(encoding='utf-8', errors='replace')[-10000:])
-        text = '\n'.join(output)
+        length = 0
+        for task in reversed(self.queue.tasks(key)):
+            content = self._task_log(task, trace_only)
+            if trace_only and not content:
+                continue
+            block = task['case_id'] + '：' + task['status']
+            if content:
+                block += '\n' + content
+            length += len(block) + bool(output)
+            output.append(block)
+            if length > 200000:
+                break
+        text = '\n'.join(reversed(output))
         return dict(text=self.redact(text[-200000:]), truncated=len(text)>200000)
+
+    def _task_log(self, task, trace_only):
+        checkpoint = task['checkpoint'] or {}
+        record = task['result'] or checkpoint
+        if 'log_tail' in record:
+            return record.get('trace_tail' if trace_only else 'log_tail', '')
+        pointer = record.get('log')
+        if trace_only:
+            pointer = record.get('model_trace', checkpoint.get('model_trace', pointer))
+        if not pointer:
+            return ''
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / 'log'
+            self.store.get(pointer, path)
+            text = model_trace.select_log(path.read_text(encoding='utf-8', errors='replace'), trace_only)
+        return text if trace_only else text[-10000:]
 
     def stop(self, job_id, actor=None):
         self.sync()
         if job_id not in self.jobs:
             raise ValueError('任务不存在')
         self.queue.cancel_run(self.jobs[job_id]['key'])
+
+    def delete_run(self, key, revision, actor):
+        if is_history(key):
+            return self.history.delete_run(key, revision, actor)
+        return self.queue.delete_run(key, revision, actor)
 
     def acknowledge_recovery(self, actor):
         raise ValueError('集群按租约自动接手，无需恢复本地队列')
@@ -268,7 +340,9 @@ def _scored_cases(row, cases):
 
 def _case_views(row, tasks):
     from .recovery import available, FINISHED
-    cases = {case['id']: dict(case, status='pending', scored=False) for case in row['plan']['cases']}
+    # A published score with no per-case record cannot establish whether this case was included.
+    default_score = None if (row.get('result') or {}).get('summary', {}).get('metrics') else False
+    cases = {case['id']: dict(case, status='pending', scored=default_score) for case in row['plan']['cases']}
     for task in tasks:
         if task['case_id'] not in cases:
             continue
@@ -277,7 +351,7 @@ def _case_views(row, tasks):
                             if case['id'] == task['case_id']), {})
         current.update(result_case)
         status = result_case.get('status', 'complete') if task['status'] == 'succeeded' else task['status']
-        current.update(status=status, worker=task['owner'], attempts=task['generation'],
+        current.update(status=status, scored=default_score, worker=task['owner'], attempts=task['generation'],
                        can_query_remote=row['status'] in FINISHED and available(task, row['plan']['spec']['reviewer']))
     return cases
 

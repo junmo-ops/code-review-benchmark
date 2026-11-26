@@ -6,6 +6,7 @@ from pathlib import Path
 import threading
 import time
 from .files import read
+from .batch_identity import case_set_digest
 
 
 def file_stamp(path):
@@ -92,6 +93,9 @@ class RunQueries:
         return dict(key=key, name=key.split('/')[-1], suite=suite, model=cfg.get('review_model', '—'),
                     reviewer=cfg.get('reviewer', 'lcr'), evaluator='MCR 一对一' if suite == 'mcr' else cfg.get('evaluator', {}).get('id', 'original'),
                     judge_model=cfg.get('judge_model', '—'), created=self._created(key, cfg),
+                    dataset_sha256=cfg.get('dataset_sha256'), case_set_digest=case_set_digest([c['id'] for c in cases]),
+                    skill_name=(cfg.get('skill_identity') or {}).get('name'), skill_mode=cfg.get('skill_mode'),
+                    skill_version=cfg.get('skill_version'), skill_versions=cfg.get('skill_versions'),
                     simulation=cfg.get('simulation', False),
                     status='simulation_complete' if cfg.get('simulation') and all(c['status'] == 'simulation_complete' for c in cases) else status,
                     total=len(cases), completed=sum(c['status'] == 'complete' for c in cases),
@@ -104,7 +108,8 @@ class RunQueries:
         return dict(key=key, name=key.split('/')[-1], suite='ccrab', model=cfg.get('review_model', '—'),
                     reviewer='lcr', evaluator='发布测试（适配）', created=self._created(key, cfg),
                     status=status, total=1, completed=int(bool(result.get('review_executed'))),
-                    metrics=self.context._ccrab_metrics(status, result), cases=[], artifacts=[])
+                    dataset_sha256=cfg.get('dataset_sha256'), case_set_digest=case_set_digest([cfg.get('instance_id')]),
+                    judge_model='不使用语义裁判', metrics=self.context._ccrab_metrics(status, result), cases=[], artifacts=[])
 
     def all(self, *, details=False):
         root = self.context.data / 'runs'
@@ -119,6 +124,16 @@ class RunQueries:
             values.append(value)
         return sorted(values, key=lambda value: (value.get('created', ''), value['key']), reverse=True)
 
+    def workbench(self):
+        names, jobs = self._labels(), self._jobs()
+        rows = []
+        for entry in self._index():
+            if (self.context.run_dir(entry['key']) / 'comparison-protocol.json').is_file():
+                continue
+            entry['display_name'] = names.get(entry['key'], entry['name'])
+            rows.append(self._page_summary(entry, jobs))
+        return rows
+
     def _labels(self):
         path = self.context.state / 'display-names.json'
         return read(path) if path.is_file() else {}
@@ -129,6 +144,8 @@ class RunQueries:
             value = self.context.describe(key)
         except FileNotFoundError:
             return None
+        if value.get('reviewer') == 'ocr':
+            value['reviewer_version'] = self.context.config(key).get('tool_hashes', {}).get('version')
         value['display_name'] = self._labels().get(key, value['name'])
         return value
 

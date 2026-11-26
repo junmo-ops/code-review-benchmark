@@ -1,3 +1,5 @@
+import { basename, dirname, join } from 'node:path';
+import { readFile } from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
 
@@ -30,15 +32,32 @@ export async function select(page, label, option) {
   const dropdown = page.locator('.ant-select-dropdown').filter({ has: page.locator(`[id="${id}"]`) });
   await dropdown.locator('.ant-select-item-option-content').filter({ hasText: option }).first().click();
 }
+export async function importRepository(page, archive) {
+  const origin = await readFile(join(dirname(archive), 'git-url.txt'), 'utf8');
+  const name = basename(archive);
+  const source = name === 'repository-update.zip' ? 'updated' : 'original';
+  const repo = name === 'large-repository.zip' ? 'large-demo' : 'demo';
+  await page.goto('/repositories');
+  await page.getByRole('button', { name: '从 Git 导入' }).click();
+  await page.getByRole('textbox', { name: 'Git 仓库地址' }).fill(origin + '/' + source + '/e2e/' + repo + '.git');
+  await page.getByRole('button', { name: '导入 / 更新', exact: true }).click();
+  await page.getByRole('dialog').getByText('Git 仓库已导入或更新：e2e/' + repo, { exact: true }).waitFor();
+}
 export async function upload(page, url, file, button) {
+  if (url === '/repositories') return importRepository(page, file);
   await page.goto(url);
+  await page.getByRole('button', { name: url === '/skills' ? '导入 Skill' : '导入案例集', exact: true }).click();
   await page.locator('input[type=file]').setInputFiles(file);
-  await page.getByRole('button', { name: button, exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: button, exact: true }).click();
 }
 export async function closeDialog(page) {
   const dialogs = page.getByRole('dialog');
   if (await dialogs.count()) {
     await dialogs.last().getByRole('button', { name: 'Close', exact: true }).click();
+  } else if (new URL(page.url()).pathname === '/runs/new') {
+    await page.getByRole('button', { name: '返回批次列表', exact: true }).click();
+  } else if (new URL(page.url()).pathname === '/runs/detail') {
+    await page.getByRole('button', { name: '← 测评批次', exact: true }).click();
   }
 }
 export async function createRun(page, model, dataset = '浏览器回归案例', caseJobs = 1) {
@@ -55,10 +74,11 @@ export async function createRun(page, model, dataset = '浏览器回归案例', 
     }), { times: 1 });
   }
   const response = page.waitForResponse((reply) => reply.url().endsWith('/api/jobs') && reply.request().method() === 'POST');
-  await page.getByRole('button', { name: '创建并开始', exact: true }).click();
+  await page.getByRole('button', { name: '创建并启动', exact: true }).click();
   const reply = await response;
   const body = await reply.json();
   assert.equal(reply.status(), 202, JSON.stringify(body));
+  await page.waitForURL(url => url.pathname === '/runs/detail' && url.searchParams.get('run') === body.key);
   return body;
 }
 export function job(snapshot, id) {

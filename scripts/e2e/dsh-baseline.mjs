@@ -20,8 +20,8 @@ export async function dshBaseline({ page, fixtures }) {
     await select(page, '被测模型', 'DSH 本地review');
     await select(page, '裁判模型', 'DSH 本地judge');
     await select(page, '被测工具', 'DSH + Skill');
-    // 基线 = 多选控件只选「不加载 Skill（基线）」一项，成员数为 0。
-    await chooseSkill(page, '不加载 Skill（基线）');
+    // 基线 = 多选控件只选「基线（不加载 Skill）」一项，成员数为 0。
+    await chooseSkill(page, '基线（不加载 Skill）');
     assert.equal(await memberCount(page), 0);
     await select(page, '评分方法', scoring);
     const response = page.waitForResponse((reply) => reply.url().endsWith('/api/jobs') && reply.request().method() === 'POST');
@@ -67,7 +67,7 @@ export async function dshBaseline({ page, fixtures }) {
     assert.match(report.text, /无待测 Skill 基线/);
     assert.match(report.text, /0\.2\.1-rc\.2/);
     if (mode === 'pod') assert.match(report.text, /无操作系统级沙盒/);
-    await page.goto(`/?run=${created.key}&tab=report`);
+    await page.goto(`/runs/detail?run=${created.key}&tab=report`);
     await page.getByRole('button', { name: '下载完整报告', exact: true }).waitFor();
     const downloaded = page.waitForEvent('download');
     await page.getByRole('button', { name: '下载完整报告', exact: true }).click();

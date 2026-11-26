@@ -4,17 +4,19 @@ import json
 import math
 from .files import read
 from runner.review_timing import with_review_duration
+from webui.review_sources import open_sources
+from webui.scoring_scope import published_score_count
 
 
 def _number(value):
     return type(value) in (int, float) and math.isfinite(value) and value >= 0
 
 
-def _usage(folder, cases):
+def _usage(files, cases):
     rows = []
     for case in cases:
-        path = folder / 'results' / (case['id'].replace('/', '__') + '.json')
-        if not path.is_file():
+        path = files.file('results/' + case['id'].replace('/', '__') + '.json')
+        if path is None:
             continue
         answer = with_review_duration(read(path))
         summary = answer.get('review', {}).get('summary', {})
@@ -31,13 +33,17 @@ def _digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
-def _conditions(context, key, cfg, cases):
-    folder = context.run_dir(key)
-    dataset = folder / 'dataset.jsonl'
-    dataset_hash = hashlib.sha256(dataset.read_bytes()).hexdigest() if dataset.is_file() else None
-    scope = context._score_scope(key)
-    if scope is None and cases and all(case.get('scored') is True for case in cases):
-        scope = [case['id'] for case in cases]
+def _conditions(files, cfg, cases):
+    dataset_hash = cfg.get('dataset_sha256')
+    if not dataset_hash:
+        dataset = files.file('dataset.jsonl')
+        dataset_hash = hashlib.sha256(dataset.read_bytes()).hexdigest() if dataset else None
+    path = files.file('evaluation-scope.json')
+    record = read(path) if path else None
+    scope = record.get('included') if isinstance(record, dict) else None
+    if scope is None and any(case.get('scored') is True for case in cases) and all(
+            isinstance(case.get('scored'), bool) for case in cases):
+        scope = [case['id'] for case in cases if case['scored']]
     return dict(dataset=dataset_hash,
                 scope=_digest(sorted(scope)) if scope is not None else None,
                 judge=_digest([cfg.get('judge_model'), cfg.get('judge_endpoint_sha256'), cfg.get('evaluator'), cfg.get('judge_parameters')]),
@@ -55,12 +61,13 @@ def build(context, keys):
         detail = context.queries.detail(key)
         if detail is None:
             raise ValueError('所选批次不存在，请返回列表重新选择')
-        cfg = context.config(key)
-        conditions.append(_conditions(context, key, cfg, detail['cases']))
-        evaluation = detail.get('evaluation', {})
-        usage = (_evaluation_usage(evaluation) if cfg.get('evaluation_protocol')
-                 else _usage(context.run_dir(key), detail['cases']))
-        rows.append(dict(run=detail, usage=usage))
+        with open_sources(context, key) as files:
+            cfg = files.json('run-config.json') or files.json('config.json')
+            conditions.append(_conditions(files, cfg, detail['cases']))
+            evaluation = detail.get('evaluation') or {}
+            usage = (_evaluation_usage(evaluation) if cfg.get('evaluation_protocol')
+                     else _usage(files, detail['cases']))
+        rows.append(dict(run=dict(detail, scored_cases=published_score_count(detail)), usage=usage))
     warnings = _warnings(rows, conditions)
     return dict(items=rows, warnings=warnings)
 

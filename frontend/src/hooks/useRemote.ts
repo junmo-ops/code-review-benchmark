@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api';
-export function useRemote<T>(path: string | undefined, interval = 0) {
+export function useRemote<T>(path: string | undefined, interval = 0, revision = '') {
   const [result, setResult] = useState<{ path?: string; data?: T; error?: string }>({});
   useEffect(() => {
     if (!path) return;
@@ -28,6 +28,6 @@ export function useRemote<T>(path: string | undefined, interval = 0) {
       controller.abort();
       clearInterval(timer);
     };
-  }, [path, interval]);
+  }, [path, interval, revision]);
   return result.path === path ? result : {};
 }

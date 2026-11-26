@@ -1,7 +1,6 @@
-import { Alert, Button, Card, Col, Collapse, Row, Space, Steps, Typography } from 'antd';
+import { Collapse } from 'antd';
 import { Link } from 'react-router-dom';
 import { Heading } from '../components/Common';
-import { useWorkbench } from '../context';
 
 const questions = [
   {
@@ -34,65 +33,18 @@ const questions = [
   },
 ];
 
+const steps = [
+  ['/cases', '准备案例', '导入案例集，核对案例数量和仓库引用。'],
+  ['/models', '选择模型', '配置检视和裁判所用的模型，检查连接。'],
+  ['/runs/new', '新建测评', '选择案例范围、工具和评分方式，核对后开始。'],
+  ['/runs', '查看结果', '查看批次进度、失败案例、评分依据与报告。'],
+];
+
 export function Guide() {
-  const { newRun } = useWorkbench();
-  const create = () => newRun();
-  return (
-    <>
-      <Heading title="使用指南" description="第一次使用按下面四步操作；已有的仓库、案例集和模型配置可以直接复用。" />
-      <Typography.Paragraph type="secondary">点击步骤可进入对应页面。“新建测评”只打开配置表单，不会立即运行。</Typography.Paragraph>
-      <Steps className="section-gap" current={-1} items={[
-        { title: <Link to="/cases">导入案例集</Link> },
-        { title: <Link to="/models">配置模型</Link> },
-        { title: <Button type="link" onClick={create}>新建测评</Button> },
-        { title: <Link to="/">查看进度与报告</Link> },
-      ]} />
-      <Row gutter={[16, 16]} className="section-gap">
-        <Col xs={24} lg={12}>
-          <Card title="1. 导入案例集">
-            <ol>
-              <li>确认案例中的仓库名与行内 Git 组织/项目名一致，所需提交已推送。</li>
-              <li>在“案例集管理”上传案例集 ZIP，不能把仓库包传到这里。</li>
-              <li>看到导入成功、案例集可选后，继续配置模型。</li>
-            </ol>
-            <Space wrap><Link to="/cases">进入案例集管理</Link></Space>
-          </Card>
-        </Col>
-        <Col xs={24} lg={12}>
-          <Card title="2. 配置模型">
-            <ol>
-              <li>在“模型配置”点击“新增模型”，填写接口地址、模型 ID 和密钥。</li>
-              <li>被测模型负责检视代码；裁判模型负责给检视结果评分，可以选同一个模型。</li>
-              <li>保存配置后，可在新建测评时选择它。</li>
-            </ol>
-            <Link to="/models">进入模型配置</Link>
-          </Card>
-        </Col>
-        <Col xs={24} lg={12}>
-          <Card title="3. 新建并开始测评">
-            <ol>
-              <li>选择案例范围、被测工具、被测模型和裁判模型。</li>
-              <li>比较找问题的能力，选“检视质量”；观察一次执行能否完成，选“运行稳定性”。</li>
-              <li>第一次建议先用小案例集，确认配置后点击“创建并开始”。</li>
-            </ol>
-            <Button type="primary" onClick={create}>新建测评</Button>
-          </Card>
-        </Col>
-        <Col xs={24} lg={12}>
-          <Card title="4. 查看进度与报告">
-            <ol>
-              <li>进入“测评批次”，点击要查看的批次名称。</li>
-              <li>运行时看“概览与案例”和“执行日志”；排队中表示任务还未开始。</li>
-              <li>评分和报告生成后，打开“中文报告”，先看完成覆盖和主要指标，再看具体问题。</li>
-            </ol>
-            <Link to="/">进入测评批次</Link>
-          </Card>
-        </Col>
-      </Row>
-      <Alert className="section-gap" type="info" showIcon
-        message="保存配置、上传资源和查看已有结果不会调用模型。开始检视、评分、补跑和测试模型连接可能产生 API 用量。" />
-      <Typography.Title level={4}>常见问题</Typography.Title>
-      <Collapse items={questions} />
-    </>
-  );
+  return <>
+    <Heading title="使用指南" description="从一次测评开始，按需查看失败处理和评分说明。" />
+    <div className="guide-steps">{steps.map(([path, title, desc], i) =>
+      <Link to={path} key={path}><small>第 {i + 1} 步</small><h2>{title}<span>→</span></h2><p>{desc}</p></Link>)}</div>
+    <section className="catalog-panel"><h2>常见问题</h2><Collapse ghost items={questions} /></section>
+  </>;
 }

@@ -42,14 +42,30 @@ def managed_models(configs):
                 yield label
 
 
+def _skill_reference(db, scope, version):
+    from .history import STATE_PREFIX
+
+    db.execute("SELECT run_id FROM bench_scheduler_runs WHERE scope=%s AND "
+               "JSON_SEARCH(plan,'one',%s,NULL,'$.spec.skill_version','$.spec.skill_versions[*]') "
+               "IS NOT NULL LIMIT 1", (scope, version))
+    row = db.fetchone()
+    if row:
+        return row['run_id']
+    db.execute("SELECT name FROM bench_web_state WHERE scope=%s AND name LIKE %s AND "
+               "JSON_SEARCH(value,'one',%s,NULL,'$.view.skill_version','$.view.skill_versions[*]') "
+               "IS NOT NULL LIMIT 1", (scope, STATE_PREFIX + '%', version))
+    row = db.fetchone()
+    return row['name'].removeprefix(STATE_PREFIX) if row else None
+
+
 class VerifiedArtifacts(Artifacts):
     """A resource is published only after bytes are read back and hashed."""
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.confirmed = set()
 
-    def put(self, path):
-        record = super().put(path)
+    def put(self, path, *, reuse=False):
+        record = super().put(path, reuse=reuse)
         digest = record['sha256']
         if digest not in self.confirmed:
             with tempfile.TemporaryDirectory() as temporary:
@@ -160,6 +176,27 @@ class WebCatalog:
             for path in managed_models(temporary):
                 _write_private(self.app.configs / path.name, path.read_bytes())
         self.versions['models'] = row['revision']
+
+    def delete_skill(self, version):
+        from webui.skill_assets import IDENTIFIER
+
+        if not IDENTIFIER.fullmatch(version):
+            raise ValueError('Skill 版本标识无效')
+        with self.lock:
+            row = self.state.get('resources')
+            files = self.store.manifest(row['value']['snapshot'])
+            prefixes = (f'skill-assets/versions/{version}/', f'skill-assets/archives/{version}/')
+            receipt = f'skill-assets/confirmed/{version}.json'
+            kept = {name: item for name, item in files.items() if name != receipt and not name.startswith(prefixes)}
+            if len(kept) == len(files):
+                return dict(message='Skill 版本已删除')
+            snapshot = self.store.put_manifest(kept)
+            with self.app.queue._locked() as (db, _):
+                reference = _skill_reference(db, self.app.queue.scope, version)
+                if reference:
+                    raise ValueError(f'Skill 版本已被批次 {reference} 引用，无法删除')
+                self.state._put(db, 'resources', {'snapshot': snapshot}, row['revision'])
+        return dict(message='Skill 版本已删除')
 
     def change_model(self, operation, *args):
         self.require_ready()

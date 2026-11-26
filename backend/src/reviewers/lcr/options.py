@@ -1,5 +1,7 @@
 """Frozen LCR 2.x execution options shared by ordinary and multi-round runs."""
 import os
+import re
+import subprocess
 
 
 def _integer(env, name, default, minimum):
@@ -34,6 +36,28 @@ def command_options(options):
     if not options['stream']:
         flags.append('--no-stream')
     return flags
+
+
+def _inspect(binary, *args):
+    try:
+        result = subprocess.run([str(binary), *args], capture_output=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise ValueError('本地 LCR 无法启动，请检查平台和执行权限') from error
+    if result.returncode:
+        raise ValueError(f"本地 LCR {' '.join(args)} 执行失败，请检查运行依赖")
+    return (result.stdout + b'\n' + result.stderr).decode('utf-8', errors='replace')
+
+
+def check_review_flags(binary):
+    required = [flag for flag in command_options(freeze_options({})) if flag.startswith('--')]
+    help_text = _inspect(binary, 'review', '--help')
+    available = set(re.findall(r'^\s*(?:-\w,\s*)?(--[\w-]+)(?=[\s=,]|$)', help_text, re.MULTILINE))
+    missing = [flag for flag in required if flag not in available]
+    if missing:
+        version = re.search(r'\b\d+\.\d+\.\d+[\w.+-]*', _inspect(binary, 'version'))
+        label = version.group() if version else '版本未知'
+        raise ValueError(f"本地 LCR（{label}）缺少测评参数 {', '.join(missing)}。"
+                         f"请安装本机平台的 LCR 2.0.1 运行包后新建测评。当前程序：{binary}")
 
 
 def case_timeout(options, file_count, timeout_minutes):

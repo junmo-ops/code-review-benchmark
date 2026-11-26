@@ -9,6 +9,7 @@ from runner.storage import save
 
 REQUEST_TIMEOUT = 180
 RETRY_DELAYS = (10, 30)
+RETRY_HTTP_STATUSES = frozenset({408, 409, 429, 500, 502, 503, 504, 585})
 REQUEST_BUDGET = REQUEST_TIMEOUT * (len(RETRY_DELAYS) + 1) + sum(RETRY_DELAYS)
 
 
@@ -29,7 +30,7 @@ def retryable(error):
     from openai import APIConnectionError, APITimeoutError
     status = getattr(error, 'status_code', None)
     return (isinstance(error, (APIConnectionError, APITimeoutError, IncompleteResponse))
-            or status in {408, 409, 429, 500, 502, 503, 504})
+            or status in RETRY_HTTP_STATUSES)
 
 
 def response_answer(response):
@@ -138,11 +139,14 @@ class JudgeTransport:
                 self._remember(key, len(self.records) - 1, fingerprint(kwargs))
                 return response
             except Exception as error:
+                status = getattr(error, 'status_code', None)
+                reason = f'HTTP {status}' if status is not None else '未返回 HTTP 状态码'
+                failure = (f'裁判请求失败（{reason}，{type(error).__name__}），'
+                           f'第 {self.round} 轮请求 {self.position}')
                 if not retryable(error) or attempt == len(RETRY_DELAYS):
-                    status = getattr(error, 'status_code', None)
-                    raise RuntimeError(f'裁判请求失败（HTTP {status or "未返回状态码"}，{type(error).__name__}）；已保存进度，可再次评分续评') from None
+                    raise RuntimeError(f'{failure}。进度已保存，可再次评分续评') from None
                 delay = RETRY_DELAYS[attempt]
-                print(f'裁判请求失败，{delay} 秒后重试（{attempt + 1}/{len(RETRY_DELAYS)}）；第 {self.round} 轮请求 {self.position}', flush=True)
+                print(f'{failure}。{delay} 秒后重试（{attempt + 1}/{len(RETRY_DELAYS)}）', flush=True)
                 await asyncio.sleep(delay)
 
     async def _one_request(self, kwargs, attempt):
