@@ -26,6 +26,8 @@ def enabled(payload):
 
 def _case_file(relative, case):
     parts = relative.parts
+    if parts[0] == 'review-diffs':
+        return parts == ('review-diffs', case + '.json.gz')
     if parts[0] in {'results', 'diagnostics'}:
         return parts == (parts[0], case + '.json')
     if parts[0] == 'attempts':
@@ -40,6 +42,8 @@ def _keep(relative):
     if len(parts) == 1:
         return relative.name in ROOT_FILES
     group = parts[0]
+    if group == 'review-diffs':
+        return len(parts) == 2 and relative.name.endswith('.json.gz')
     if group in {'results', 'metrics', 'evaluation-attempts', 'skill', 'skills'}:
         return True
     if group == 'judge':

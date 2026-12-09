@@ -1,6 +1,7 @@
 """Case-scoped, read-only presentation of evidence already published by a run."""
 
 from .review_decisions import aacr_decisions, item, martian_decisions, note, references, swe_decisions
+from .review_patch import review_patch
 from .review_sources import ROUND, SINGLE, open_sources
 
 
@@ -68,8 +69,7 @@ def case_review(app, key, case_id, score_name):
         scores = _scores(files)
         score = _select_score(scores, score_name)
         decisions, judged = _decisions(files, score, case_id, refs, answers)
-        patch = dataset.get('diff_patch') or dataset.get('commit_to_review', {}).get('patch_to_review') or ''
         value = dict(case_id=case_id, scores=[dict(id=s[1], title=s[3]) for s in scores],
                      score=score[1] if score else None, judged=judged, opinions=decisions,
-                     patch=patch[:256000], patch_truncated=len(patch) > 256000)
+                     **review_patch(dataset, app.data / 'repos', files, case_id, getattr(app, 'cluster_mode', False)))
         return _redacted(value, app.evidence_redactor())

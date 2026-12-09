@@ -269,14 +269,19 @@ class ClusterDashboard(Dashboard):
         self.sync()
         if job_id not in self.jobs:
             raise ValueError('任务不存在')
-        key = self.jobs[job_id]['key']
+        job = self.jobs[job_id]
+        key = job['key']
+        tasks = self.queue.tasks(key)
+        retry = job['action'] == case_retry.ACTION
+        if retry:
+            tasks = _retry_log_tasks(tasks, job, self.records[key]['aggregate_id'])
         output = []
         length = 0
-        for task in reversed(self.queue.tasks(key)):
+        for task in reversed(tasks):
             content = self._task_log(task, trace_only)
             if trace_only and not content:
                 continue
-            block = task['case_id'] + '：' + task['status']
+            block = _retry_log_title(task) if retry else task['case_id'] + '：' + task['status']
             if content:
                 block += '\n' + content
             length += len(block) + bool(output)
@@ -319,6 +324,22 @@ class ClusterDashboard(Dashboard):
     def shutdown(self):
         from webui.case_import import stop
         stop(self)
+
+
+def _retry_log_tasks(tasks, job, aggregate):
+    ids = job.get('retry_cases')
+    if ids is None:
+        # Older jobs did not bind individual retries to a job ID.
+        return [t for t in tasks if t['manual_retry'] or t['task_id'] == aggregate]
+    selected = set(ids)
+    return [t for t in tasks if t['case_id'] in selected or t['task_id'] == aggregate]
+
+
+def _retry_log_title(task):
+    name = '评分与报告' if task['case_id'].startswith('__aggregate_') else task['case_id']
+    if task['status'] == 'queued':
+        return name + ' · 已排队，等待 Worker 领取'
+    return f"{name} · 第 {task['generation']} 次领取 · {task['status']}"
 
 
 def _copy_skills(app, spec, target):

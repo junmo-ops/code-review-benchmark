@@ -273,6 +273,7 @@ class Workflow(CaseQueue):
             lease_attempts = 1 if decode(run['plan'])['spec'].get('evaluation_mode') == 'stability' else 3
             for task in tasks:
                 case_retry.requeue(db, self.scope, task, lease_attempts)
+            job = dict(job, retry_cases=[task['case_id'] for task in tasks])
             db.execute("UPDATE bench_scheduler_runs SET status='reviewing',aggregate_id=NULL,job=%s,"
                        'updated_at=UTC_TIMESTAMP(6) WHERE scope=%s AND run_id=%s',
                        (encode(job), self.scope, run_id))

@@ -6,7 +6,7 @@ import { useAction } from '../hooks/useAction';
 import { useRequestScope } from '../hooks/useRequestScope';
 import { useRemote } from '../hooks/useRemote';
 import { actionBlocked, actionLabel, actions, active, primary, stamp, suiteName } from '../presentation';
-import { DshRuntimeWarning, ErrorAlert, Heading } from './Common';
+import { ErrorAlert, Heading } from './Common';
 import { RunPanel } from './RunSurface';
 import { DeleteRunButton } from './RunActions';
 import { Logs, RunFiles, RunReport } from './RunArtifacts';
@@ -105,7 +105,6 @@ export function RunDetail({
         onPrimary={primaryClick} onStop={stop} onDeleted={close} />} />
     <ErrorAlert error={error || detail.error} />
     {record?.compatibility_warning && <Alert type="warning" message={record.compatibility_warning} />}
-    {record && <DshRuntimeWarning reviewer={record.reviewer} mode={record.dsh_runtime_mode} />}
     {!record && latest && <PendingRun latest={latest} busy={busy} onStop={stop} />}
     <DetailTabs run={record} missing={missing} jobs={jobs} latest={latest} jobId={jobId} caseId={caseId}
       currentTab={currentTab} onTab={onTab} selectCase={selectCase} {...controls} />

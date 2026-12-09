@@ -9,6 +9,7 @@ import uuid
 
 from application.files import now, read, save
 from suites.registry import SUITES
+from webui.review_patch import preview_name
 from . import retention
 from .contracts import decode, identifier
 from .history import is_history
@@ -76,6 +77,10 @@ def _copy_answers(source, target, suite, view):
         if answer_session_failures(item, source, answer):
             raise ValueError('答卷存在未处理的检视失败项：' + item.instance_id)
         shutil.copyfile(path, target / 'results' / filename)
+        preview = preview_name(item.instance_id)
+        if (source / preview).is_file():
+            (target / preview).parent.mkdir(exist_ok=True)
+            shutil.copyfile(source / preview, target / preview)
         selected.append(line)
     if len(selected) != len(complete) or not selected:
         raise ValueError('批次的完整答卷与案例清单不一致')
@@ -93,6 +98,15 @@ def _prepare(source, target, view, judge, created):
         raise ValueError('原批次的冻结案例集校验失败')
     dataset = target / 'dataset.jsonl'
     items = checked_instances(dataset, suite.id)
+    binding_path = source / 'repository-sources.json'
+    if binding_path.exists():
+        binding = read(binding_path)
+        if binding['dataset_sha256'] != source_digest:
+            raise ValueError('原批次的冻结仓库来源校验失败')
+        refs = binding['repositories']
+        slugs = {item.repo.replace('/', '__') for item in items}
+        save(target / 'repository-sources.json', dict(dataset_sha256=_digest(dataset),
+             repositories={slug: refs[slug] for slug in sorted(slugs)}))
     origin = dict(key=view['key'], total=view['total'], included=len(items), dataset_sha256=source_digest)
     config = dict(original, suite=dict(id=suite.id, identity=suite.identity(), parameters=dict(suite.parameters),
                                        provenance=suite.provenance(dataset)),
@@ -126,9 +140,10 @@ def _restore_source(app, view, row, tasks, destination):
         raise ValueError('原批次缺少案例集快照')
     answers = {case['id']: 'results/' + (case.get('safe_id') or case['id'].replace('/', '__')) + '.json'
                for case in view['cases'] if case['status'] == 'complete'}
-    files = {'run-config.json', 'dataset.jsonl'}
+    files = {'run-config.json', 'dataset.jsonl', 'repository-sources.json'}
     if row['plan'].get('history_source'):
         files.update(answers.values())
+        files.update(preview_name(case_id) for case_id in answers)
     app.store.restore(prepared['snapshot'], destination, only=files)
     for task in tasks:
         answer = answers.get(task['case_id'])
@@ -137,8 +152,16 @@ def _restore_source(app, view, row, tasks, destination):
         snapshot = (task['result'] or {}).get('snapshot')
         if not snapshot:
             raise ValueError('找不到案例已发布的答卷：' + task['case_id'])
-        app.store.restore(snapshot, destination, only={answer})
+        app.store.restore(snapshot, destination, only={answer, preview_name(task['case_id'])})
+    _restore_published_previews(app.store, row, destination, answers)
     return destination
+
+
+def _restore_published_previews(store, row, destination, answers):
+    # A repair after scoring adds previews to the published batch, not to old attempts.
+    snapshot = (row.get('result') or {}).get('snapshot')
+    if snapshot:
+        store.restore(snapshot, destination, only={preview_name(case_id) for case_id in answers})
 
 
 def submit(app, request):

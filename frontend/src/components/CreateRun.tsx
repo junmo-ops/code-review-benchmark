@@ -6,7 +6,7 @@ import { availableProfiles, judgeChoices } from '../presentation';
 import { useAction } from '../hooks/useAction';
 import { useRemote } from '../hooks/useRemote';
 import { useRequestScope } from '../hooks/useRequestScope';
-import { DshRuntimeWarning, ErrorAlert, Heading } from './Common';
+import { ErrorAlert, Heading } from './Common';
 import type { Dataset, Snapshot } from '../types';
 import { RunFields, RunPanel } from './RunSurface';
 import { defaults, evaluators, ready, reviewers, skillMode, type Values } from './createOptions';
@@ -110,15 +110,13 @@ export function CreateRun({
                 value: p.id, label: p.label + ' · ' + p.review_model,
               }))} />
             </Form.Item>
-            {values.reviewer === 'dsh_skill' && <SkillSelection />}
+            {values.reviewer === 'dsh_skill' && <SkillSelection pod={state.dsh_runtime_mode === 'pod'} />}
             <Form.Item name="evaluator" label="评分方法">
               <Select options={evaluators(values.suite)} />
             </Form.Item>
             {values.suite !== 'ccrab' && <Form.Item name="judge_profile" label="裁判模型" rules={[{ required: true }]}>
               <Select options={judgeChoices(state)} />
             </Form.Item>}
-            {state.dsh_runtime_mode === 'pod' &&
-              <div className="run-form-wide"><DshRuntimeWarning reviewer={values.reviewer} mode={state.dsh_runtime_mode} /></div>}
           </div></RunPanel>
           <Advanced suite={values.suite} reviewer={values.reviewer} />
         </div>

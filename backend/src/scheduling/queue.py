@@ -208,7 +208,8 @@ class CaseQueue:
     def tasks(self, run_id):
         identifier(run_id)
         with self.database.transaction() as db:
-            db.execute('SELECT task_id,case_id,status,owner,generation,lease_until,checkpoint,result '
+            db.execute('SELECT task_id,case_id,status,owner,generation,lease_until,checkpoint,result, '
+                       "JSON_CONTAINS_PATH(payload,'one','$.manual_retry') AS manual_retry "
                        'FROM bench_scheduler_tasks WHERE scope=%s AND run_id=%s ORDER BY created_at,task_id',
                        (self.scope, run_id))
             return [{**row, 'checkpoint': decode(row['checkpoint']), 'result': decode(row['result'])}

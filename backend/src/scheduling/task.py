@@ -73,6 +73,10 @@ def prepare_case(payload, data, run):
     path = run / 'repository-sources.json'
     references = read(path)['repositories'] if path.exists() else sources(items)
     prepare_cases(data, [item], references, lambda _stage, message, *_args: print(message, flush=True))
+    if cfg['suite']['id'] == 'aacr':
+        from webui.review_patch import save_preview
+        if save_preview(run, data / 'repos', item) is None:
+            print('本次未生成代码差异预览，可在批次结束后单独补取。', flush=True)
     return item
 
 

@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import dayjs from 'dayjs';
 import 'dayjs/locale/zh-cn';
 import { Link } from 'react-router-dom';
-import { Button, DatePicker, Descriptions, Empty, Modal, Segmented, Select, Spin } from 'antd';
+import { App, Button, DatePicker, Descriptions, Empty, Modal, Segmented, Select, Spin } from 'antd';
 import {
   AppstoreOutlined,
   CheckOutlined,
@@ -185,7 +185,7 @@ function Chart({
         />
       </div>
       <div className="wb-chart-row wb-axis">
-        <span>被测方案</span>
+        <span>批次 / 被测方案</span>
         <span>
           0 <i>1</i>
         </span>
@@ -195,10 +195,10 @@ function Chart({
       {rows.map((r) => (
         <div key={r.key} className="wb-chart-row">
           <div className="wb-row-title">
-            <Button type="link" onClick={() => openRun(r.key)}>
-              {scheme(r)}
+            <Button type="link" title={r.key} onClick={() => openRun(r.key)}>
+              {batchName(r) || r.key}
             </Button>
-            <small title={r.key}>{r.key}</small>
+            <small title={scheme(r)}>{scheme(r)}</small>
           </div>
           <div className="wb-rail">
             <i style={{ width: Math.min(100, Math.max(0, metricValue(r, key)! * 100)) + '%' }} />
@@ -220,6 +220,7 @@ function Chart({
 }
 function ChartPanel({ rows }: { rows: Batch[] }) {
   const { state } = useWorkbench();
+  const { message } = App.useApp();
   const groups = useMemo(() => groupsOf(rows), [rows]);
   const [manual, setManual] = useState<string[]>([]),
     [metric, setMetric] = useState<Metric>('f1');
@@ -253,8 +254,11 @@ function ChartPanel({ rows }: { rows: Batch[] }) {
           groups={groups}
           initial={list.map((r) => r.key)}
           apply={(keys) => {
+            const same = keys.length === list.length && list.every((row) => keys.includes(row.key));
             setManual(keys);
             setPopup('');
+            if (same) message.info(`首页已在对比所选的 ${keys.length} 个批次`);
+            else message.success(`对比图已更新，当前显示 ${keys.length} 个批次`);
           }}
           close={() => setPopup('')}
         />

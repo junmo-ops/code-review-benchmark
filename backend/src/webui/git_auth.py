@@ -2,6 +2,7 @@
 import base64
 import os
 import re
+import shlex
 from urllib.parse import quote
 
 
@@ -17,10 +18,10 @@ def environment(url):
         if not url or ':' in username or any(c in username + password for c in '\r\n'):
             raise ValueError('Git 认证配置无效')
         token = base64.b64encode((username + ':' + password).encode()).decode()
-        # URL scope prevents sending credentials to other HTTP destinations.
-        env.update(GIT_CONFIG_COUNT='2', GIT_CONFIG_KEY_0='credential.helper',
-                   GIT_CONFIG_VALUE_0='', GIT_CONFIG_KEY_1='http.' + url + '.extraHeader',
-                   GIT_CONFIG_VALUE_1='Authorization: Basic ' + token)
+        # Git 2.27 propagates -c options as quoted key=value words.
+        # Keep the header scoped to this repository and out of the process arguments.
+        header = f'http.{url}.extraHeader=Authorization: Basic {token}'
+        env['GIT_CONFIG_PARAMETERS'] = "'credential.helper=' " + shlex.quote(header)
     return env
 
 

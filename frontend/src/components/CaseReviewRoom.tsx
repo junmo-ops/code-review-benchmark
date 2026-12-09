@@ -1,4 +1,5 @@
-import { Alert, Button, Empty, Select, Space, Spin, Tag } from 'antd';
+import { AimOutlined, FileTextOutlined } from '@ant-design/icons';
+import { Alert, Button, Checkbox, Empty, Select, Space, Spin, Tag } from 'antd';
 import { useState, type ReactNode } from 'react';
 import { query } from '../api';
 import { useRemote } from '../hooks/useRemote';
@@ -15,6 +16,7 @@ type Evidence = {
   opinions: Decision[];
   patch: string;
   patch_truncated: boolean;
+  patch_notice?: string;
 };
 const verdicts: Record<string, string> = {
   TP: 'TP · 命中',
@@ -24,10 +26,10 @@ const verdicts: Record<string, string> = {
   reference: '标准意见',
 };
 
-function Panel({ title, children }: { title: string; children: ReactNode }) {
+function Panel({ title, children, action }: { title: string; children: ReactNode; action?: ReactNode }) {
   return (
     <section className="cr-room-panel">
-      <h3>{title}</h3>
+      <div className="cr-room-panel-heading"><h3>{title}</h3>{action}</div>
       {children}
     </section>
   );
@@ -69,44 +71,49 @@ function excerpt(patch: string, opinion?: Opinion): DiffLine[] {
   return [];
 }
 
+function DiffExcerpt({ lines, opinion, wrap }: { lines: DiffLine[]; opinion: Opinion; wrap: boolean }) {
+  const left = opinion.side?.toLowerCase() === 'left';
+  return (
+    <div className="cr-room-lines" role="region" aria-label="代码变更片段" tabIndex={wrap ? undefined : 0}>
+      <div className="cr-room-diff" data-wrap={wrap}>
+        {lines.map((line, index) => {
+          const selected = Number(opinion.line) === (left ? line.before : line.after);
+          return (
+            <div key={index} className="cr-room-line" data-change={line.mark} data-selected={selected || undefined}>
+              <div className="cr-room-gutter">
+                <span title="变更前行号">{line.before}</span><span title="变更后行号">{line.after}</span>
+                <b aria-label={{ '+': '新增', '-': '删除' }[line.mark]}>{line.mark}</b>
+              </div>
+              <code>{line.code}</code>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 function Source({ data, decision }: { data: Evidence; decision: Decision }) {
   const opinion = decision.reference?.path ? decision.reference : decision.answer;
   const lines = excerpt(data.patch, opinion);
+  const [wrap, setWrap] = useState(true);
+  const nameStart = (opinion?.path?.lastIndexOf('/') ?? -1) + 1;
   return (
-    <Panel title="代码差异">
+    <Panel title="代码差异" action={lines.length > 0 &&
+      <Checkbox checked={wrap} onChange={(e) => setWrap(e.target.checked)}>自动换行</Checkbox>}>
       {opinion?.path && (
         <div className="cr-room-file">
-          {opinion.path}
-          {opinion.line ? ' · L' + opinion.line : ''}
+          <FileTextOutlined aria-hidden />
+          <span className="cr-room-path" title={opinion.path}>{opinion.path.slice(0, nameStart)}<strong>{opinion.path.slice(nameStart)}</strong></span>
+          {opinion.line && <span className="cr-room-location" title="意见所在行"><AimOutlined aria-hidden /> L{opinion.line}</span>}
         </div>
       )}
-      {lines.length ? (
-        <div className="cr-room-lines">
-          {lines.map((line, index) => {
-            const selected =
-              Number(opinion?.line) ===
-              (opinion?.side?.toLowerCase() === 'left' ? line.before : line.after);
-            return (
-              <div
-                key={index}
-                className={
-                  'cr-room-line ' +
-                  (line.mark === '+' ? 'added' : line.mark === '-' ? 'removed' : '')
-                }
-                data-selected={selected || undefined}
-              >
-                <span>{line.before}</span>
-                <span>{line.after}</span>
-                <span>{line.mark}</span>
-                <code>{line.code}</code>
-              </div>
-            );
-          })}
-        </div>
+      {lines.length && opinion ? (
+        <DiffExcerpt lines={lines} opinion={opinion} wrap={wrap} />
       ) : (
         <p className="cr-room-hint">
           {!data.patch
-            ? '此案例未保存代码差异。'
+            ? data.patch_notice || '此案例未保存代码差异。'
             : data.patch_truncated
               ? '当前预览范围内没有对应行。'
               : '已保存的差异中没有对应行。'}

@@ -1,10 +1,6 @@
 import { Alert, Space, Typography } from 'antd';
 import type { ReactNode } from 'react';
 import { labels } from '../presentation';
-export function DshRuntimeWarning({ mode, reviewer }: { mode?: string; reviewer?: string }) {
-  if (reviewer !== 'dsh_skill' || mode !== 'pod') return null;
-  return <Alert type="warning" message="POD 内运行，无操作系统级沙盒" description="仅软件工具与路径限制，不保证隔离同容器数据和网络。" />;
-}
 
 export function Status({ status }: { status: string }) {
   const color = {

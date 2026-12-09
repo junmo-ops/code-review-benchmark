@@ -5,6 +5,12 @@ import { suiteName } from '../../presentation';
 import { batchName, common, evaluatorName, groupKey, samples, scheme } from './data';
 import type { Batch } from './data';
 
+function selectionHint(count: number, hasMetric: boolean) {
+  if (count < 2) return `已选 ${count} 个批次，再选 ${2 - count} 个即可对比。`;
+  if (!hasMetric) return '所选批次没有共同评分指标，请调整选择。';
+  return `已选 ${count} 个批次，最多可选 6 个。`;
+}
+
 export function BatchPicker({
   groups,
   initial,
@@ -19,16 +25,15 @@ export function BatchPicker({
   close: () => void;
 }) {
   const { state } = useWorkbench();
-  const [cohort, setCohort] = useState(
-    Math.max(
-      0,
-      groups.findIndex((g) => g.some((r) => r.key === initial[0])),
-    ),
-  );
+  const [cohort, setCohort] = useState(() => {
+    const first = (groups.find((g) => g.some((r) => r.key === initial[0])) ?? groups[0])?.[0];
+    return first && groupKey(first);
+  });
   const [draft, setDraft] = useState(initial);
-  const rows = groups[cohort] ?? [];
+  const rows = (grouped ? groups.find(([r]) => r && groupKey(r) === cohort) : groups[0]) ?? [];
   const picked = rows.filter((r) => draft.includes(r.key));
-  const valid = picked.length >= 2 && picked.length <= 6 && (!grouped || common(picked).length > 0);
+  const hasMetric = !grouped || common(picked).length > 0;
+  const valid = picked.length >= 2 && picked.length <= 6 && hasMetric;
   return (
     <Modal
       title={grouped ? '选择可比批次' : '选择比较批次'}
@@ -50,9 +55,8 @@ export function BatchPicker({
               setCohort(i);
               setDraft([]);
             }}
-            options={groups.map(([r], i) => ({
-              value: i,
-              key: groupKey(r),
+            options={groups.map(([r]) => ({
+              value: groupKey(r),
               label: [
                 suiteName(state, r.suite),
                 evaluatorName(r),
@@ -63,8 +67,8 @@ export function BatchPicker({
             }))}
           />
         )}
-        <span className="muted">
-          选择 2–6 个有成绩的批次{grouped ? '，各批次须有共同指标' : ''}。
+        <span className="muted" role="status">
+          {selectionHint(picked.length, hasMetric)}
         </span>
         <div className="wb-picks">
           {rows.map((r) => (
@@ -72,7 +76,7 @@ export function BatchPicker({
               key={r.key}
               className="wb-pick"
               checked={draft.includes(r.key)}
-              disabled={!draft.includes(r.key) && draft.length >= 6}
+              disabled={!draft.includes(r.key) && picked.length >= 6}
               onChange={(e) =>
                 setDraft(e.target.checked ? [...draft, r.key] : draft.filter((k) => k !== r.key))
               }

@@ -4,7 +4,7 @@ import type { SkillListing } from '../types';
 import { ErrorAlert } from './Common';
 import type { Values } from './createOptions';
 
-export function SkillSelection() {
+export function SkillSelection({ pod }: { pod: boolean }) {
   const form = Form.useFormInstance<Values>();
   const selected: string[] = Form.useWatch('skill_versions', form) ?? [];
   const { data, error } = useRemote<SkillListing>('/api/skills');
@@ -14,7 +14,9 @@ export function SkillSelection() {
   return <div className="run-form-wide">
     <Form.Item name="skill_mode" hidden preserve={false} initialValue="baseline"><input type="hidden" /></Form.Item>
     <Form.Item name="skill_versions" hidden preserve={false} initialValue={[]} />
-    <Form.Item label="Skill 版本">
+    <Form.Item label="Skill 版本" extra={pod
+      ? '请使用来源可信的 Skill。测评工具可能读取同一容器中的其他文件，也可能访问网络。'
+      : undefined}>
       <div className="run-skills" role="group" aria-label="Skill 版本">
         <Checkbox checked={!selected.length} onChange={() => update([])}>基线（不加载 Skill）</Checkbox>
         {data?.versions.map(version => <Checkbox key={version.id} checked={selected.includes(version.id)}

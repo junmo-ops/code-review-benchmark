@@ -29,6 +29,9 @@ function Configuration({ run }: { run: Run }) {
     ['评分方法', evaluator], ['测评目的', { quality: '检视质量', stability: '运行稳定性' }[run.evaluation?.mode ?? '']],
   ];
   if (run.reviewer_version) fields.push(['被测工具版本', run.reviewer_version]);
+  if (run.reviewer === 'dsh_skill' && run.dsh_runtime_mode) {
+    fields.push(['运行方式', { pod: 'POD 内执行', sandbox: '独立沙盒' }[run.dsh_runtime_mode]]);
+  }
   if (run.dsh_runtime_version) fields.push(['DSH 版本', run.dsh_runtime_version]);
   if (members.length) fields.push(['Skill 版本', members.map(m => [m.name, m.version].filter(Boolean).join(' · ')).join('、')]);
   if (run.skill_combination_digest) fields.push(['组合摘要', run.skill_combination_digest]);
