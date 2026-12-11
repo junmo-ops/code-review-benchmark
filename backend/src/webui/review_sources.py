@@ -62,6 +62,21 @@ class EvidenceFiles:
 
 @contextmanager
 def open_sources(app, key, case_id=None):
+    with _original_sources(app, key, case_id) as original:
+        if getattr(app, 'cluster_mode', False):
+            from scheduling.score_files import ScoreFiles, current
+            update = current(app, key)
+            if update:
+                with TemporaryDirectory() as temp:
+                    files = app.store.manifest(update['snapshot'])
+                    score = EvidenceFiles(Path(temp), files, lambda _name, ptr, path: app.store.get(ptr, path))
+                    yield ScoreFiles(original, score)
+                return
+        yield original
+
+
+@contextmanager
+def _original_sources(app, key, case_id=None):
     if not getattr(app, 'cluster_mode', False):
         if case_id is not None:
             view = app.queries.detail(key)

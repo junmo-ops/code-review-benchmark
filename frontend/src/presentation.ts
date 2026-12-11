@@ -38,6 +38,7 @@ export const actions: Record<string, string> = {
   review: '检视',
   eval: '评分',
   rescore: '重新评分',
+  rescore_copy: '另存为对比批次',
   resume_score: '续评',
   retry_failed: '重试失败案例',
   report: '生成报告',
@@ -119,7 +120,7 @@ export function runStages(run: Run) {
   );
 }
 export function actionBlocked(state: Snapshot, run: Run, action: string) {
-  if (['rescore', 'resume_score'].includes(action)) return scoringActionBlocked(state, run, action);
+  if (['rescore', 'rescore_copy', 'resume_score'].includes(action)) return scoringActionBlocked(state, run, action);
   if (run.history_source) return true;
   if (action === 'eval' && run.score_locked_reason) return true;
   if (!editable(state) || (!state.queue_mode && state.active)) return true;
@@ -128,7 +129,7 @@ export function actionBlocked(state: Snapshot, run: Run, action: string) {
   return run.suite === 'ccrab' && action === 'workflow' && !run.can_run;
 }
 function scoringActionBlocked(state: Snapshot, run: Run, action: string) {
-  return !state.cluster_mode || !editable(state) ||
+  return !state.cluster_mode || !editable(state) || ['reviewing','scoring','preparing','cancelling'].includes(run.cluster_status ?? '') ||
     (action === 'resume_score' ? !run.can_resume_score : !run.completed || !!run.rescore_blocked_reason);
 }
 export function caseLabel(status: string, live: boolean) {
@@ -154,7 +155,7 @@ function partialReviewReady(run: Run, job?: Job) {
 }
 
 function clusterActionBlocked(run: Run, action: string) {
-  if (['preparing', 'reviewing', 'scoring', 'cancelling'].includes(run.cluster_status ?? '')) return true;
+  if (run.status === 'scoring' || ['preparing', 'reviewing', 'scoring', 'cancelling'].includes(run.cluster_status ?? '')) return true;
   if (action === 'recover') return !run.cases.some((item) => item.can_query_remote);
   if (action === 'retry_failed') return !run.retry_failed;
   if (action === 'workflow') return run.cluster_status !== 'ready';

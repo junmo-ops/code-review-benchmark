@@ -38,7 +38,7 @@ export function RunReport({ run, onScore }: { run: Run; onScore: () => void }) {
     .sort((a, b) => Number(b.path === 'report.zh-CN.md') - Number(a.path === 'report.zh-CN.md'));
   const [selected, select] = useState('');
   const path = reports.some(a => a.path === selected) ? selected : reports[0]?.path;
-  const reply = useRemote<TextReply>(path ? query('/api/artifact', { key: run.key, path }) : undefined);
+  const reply = useRemote<TextReply>(path ? query('/api/artifact', { key: run.key, path }) : undefined, 0, run.score_revision);
   return <RunPanel title="中文报告"><div className="run-panel-body">
     {reports.length > 1 && <Select className="file-select" aria-label="选择报告" value={path}
       onChange={select} options={reports.map(a => ({ value: a.path, label: a.path }))} />}
@@ -67,7 +67,7 @@ function fileKind(file: Artifact) {
 export function RunFiles({ run }: { run: Run }) {
   const [path, setPath] = useState('');
   const action = useAction();
-  const reply = useRemote<TextReply>(path ? query('/api/artifact', { key: run.key, path }) : undefined);
+  const reply = useRemote<TextReply>(path ? query('/api/artifact', { key: run.key, path }) : undefined, 0, run.score_revision);
   function saveFile(file: Artifact) {
     return action.run(async () => {
       const data = await api<TextReply>(query('/api/artifact', { key: run.key, path: file.path }));

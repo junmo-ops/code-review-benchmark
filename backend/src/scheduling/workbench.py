@@ -3,7 +3,7 @@ from collections import defaultdict
 from datetime import timezone
 from application.batch_identity import case_set_digest
 from webui.scoring_scope import published_count
-from . import case_retry
+from . import case_retry, score_updates
 from .contracts import decode
 from .recovery import finished_status
 from .rescore import resume_snapshot
@@ -71,7 +71,8 @@ def _card(row, counts):
 
 def listing(app):
     rows, counts = _read(app.queue)
-    return [_card(row, counts[row['run_id']]) for row in rows] + app.history.views()
+    views = [_card(row, counts[row['run_id']]) for row in rows] + app.history.views()
+    return score_updates.apply_all(views, score_updates.records(app.queue, compact=True))
 
 
 def jobs(app):
@@ -80,4 +81,4 @@ def jobs(app):
         db.execute('SELECT job,status FROM bench_scheduler_runs WHERE scope=%s', (app.queue.scope,))
         rows = db.fetchall()
     return [dict(decode(row['job']), status=JOB_STATES.get(row['status'], row['status']),
-                 step=JOB_STEPS.get(row['status'], ''), message=_status_message(row['status'])) for row in rows]
+                 step=JOB_STEPS.get(row['status'], ''), message=_status_message(row['status'])) for row in rows] + score_updates.jobs(score_updates.records(app.queue, compact=True))

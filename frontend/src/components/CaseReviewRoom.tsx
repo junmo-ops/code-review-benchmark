@@ -319,7 +319,7 @@ export function CaseReviewRoom({
             </Button>
           </div>
         </Panel>
-        <CaseEvidence key={run.key + '/' + selected.id} runKey={run.key} selected={selected} />
+        <CaseEvidence key={[run.key, selected.id, run.score_revision].join('/')} runKey={run.key} selected={selected} />
       </div>
     </section>
   );

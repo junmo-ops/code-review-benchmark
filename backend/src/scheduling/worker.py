@@ -64,6 +64,7 @@ def _environment(payload, data):
     env.update(BENCH_DATA_ROOT=str(data), BENCH_CONFIG_ROOT=str(config_root(PROJECT_ROOT)),
                BENCH_CLUSTER_TASK='1', BENCH_CLUSTER_BARRIER=str(data / 'checkpoint.request'),
                PYTHONUNBUFFERED='1', PYTHONUTF8='1')
+    env['BENCH_SCORE_UPDATE'] = '1' if 'score_job' in payload else '0'
     env[MANUAL_CASE_RETRY_ENV] = '1' if 'manual_retry' in payload else '0'
     return env
 
@@ -79,7 +80,9 @@ def _tail(path):
 def _snapshot(store, run, log, app, payload, *, final=False):
     if retention.enabled(payload):
         trace = model_trace.select_log(_tail(model_trace.log_path(log)), True)
-        return dict(retention=retention.FORMAT, snapshot=retention.capture(store, run, payload, final=final),
+        from .rescore import RESUME_FILES
+        ready = 'score_job' in payload and all((run / p).is_file() for p in RESUME_FILES)
+        return dict(retention=retention.FORMAT, resume_ready=ready, snapshot=retention.capture(store, run, payload, final=final),
                     log_tail=app.redact(model_trace.select_log(_tail(log), False))[-8000:],
                     trace_tail=app.redact(trace)[-16000:])
     # The task log exposed to users is always redacted; credentials live outside the run.
@@ -207,6 +210,17 @@ def _retained_summary(view, payload, files):
         view['artifacts'] = classify_report_artifacts([dict(path=name, size=files[name]['size']) for name in names[:1500]])
 
 
+def _score_exit(payload, record, code):
+    if code or 'score_job' not in payload:
+        return code
+    summary = record.get('summary') or {}
+    if summary.get('metrics') and any(a['path'] == 'report.zh-CN.md' and a['size'] > 0
+                                      for a in summary.get('artifacts', [])):
+        return 0
+    record['log_tail'] = (record.get('log_tail', '') + '\n评分或中文报告未完整保存，原结果未更新。')[-8000:]
+    return 1
+
+
 def _execute(queue, store, lease, settings, stop):
     from webui.service import Dashboard
     payload = dict(lease.payload, takeover=lease.generation > 1)
@@ -223,6 +237,7 @@ def _execute(queue, store, lease, settings, stop):
             _restore_trace(store, log, lease.checkpoint)
             code = _process(payload, data, run, log, store, guard, stop, app)
             record = _result(payload, store, run, data, log, app)
+            code = _score_exit(payload, record, code)
             record.update(exit_code=code, runtime_key=payload['runtime_key'])
             guard.check()
             queue.finish(lease, record, succeeded=code == 0)
@@ -287,7 +302,8 @@ def _runtimes():
     from .rescore import RUNTIME as RESCORE_RUNTIME
     from .settings import runtime_key
     from .resources import RUNTIME
-    keys = [RUNTIME, RESCORE_RUNTIME, retention.PREFIX + RESCORE_RUNTIME]
+    from . import score_updates
+    keys = [score_updates.RUNTIME, RUNTIME, RESCORE_RUNTIME, retention.PREFIX + RESCORE_RUNTIME]
     for reviewer in ('lcr', 'server_agent', 'dsh_skill'):
         try:
             key = runtime_key(reviewer)

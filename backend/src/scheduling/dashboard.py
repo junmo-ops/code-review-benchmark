@@ -7,7 +7,7 @@ from application.files import now, read
 from runner import model_trace
 from runner.evidence import classify_report_artifacts
 from webui.service import Dashboard, ROOT
-from . import case_retry, retention
+from . import case_retry, retention, score_updates
 from .settings import concurrency_limit, services
 from .contracts import identifier
 from .history import RunHistory, is_history
@@ -20,9 +20,14 @@ class ClusterQueries:
 
     def all(self, details=False):
         runs = [self.app.describe(row['run_id'], row=row) for row in self.app.records.values()]
-        return sorted(runs + self.app.history.views(), key=lambda row: row['created'], reverse=True)
+        views = score_updates.apply_all(runs + self.app.history.views(), score_updates.records(self.app.queue))
+        return sorted(views, key=lambda row: row['created'], reverse=True)
 
     def detail(self, key):
+        view = self._base_detail(key)
+        return score_updates.apply(view, score_updates.records(self.app.queue, key)) if view else None
+
+    def _base_detail(self, key):
         if is_history(key):
             return self.app.history.detail(key)
         row = self.app.records.get(key)
@@ -82,6 +87,7 @@ class ClusterDashboard(Dashboard):
             if status in {'ready', 'succeeded', 'partial', 'failed', 'cancelled'}:
                 job['ended_at'] = row['updated_at'].isoformat() + '+00:00'
             self.jobs[job['id']] = job
+        self.jobs.update({j['id']: j for j in score_updates.jobs(score_updates.records(self.queue, compact=True))})
         self.active = next((job['id'] for job in self.jobs.values() if job['status'] == 'running'), None)
 
     def enqueue(self, job, request, spec):
@@ -208,6 +214,9 @@ class ClusterDashboard(Dashboard):
         return record
 
     def export_file(self, key):
+        from . import score_files
+        if update := score_files.current(self, key):
+            return score_files.export(self, key, update)
         from .history import package_run
         if is_history(key):
             folder = self.history.materialize_export(key)
@@ -234,16 +243,24 @@ class ClusterDashboard(Dashboard):
         return archive
 
     def artifact(self, key, relative):
-        if is_history(key):
-            return self.history.artifact(key, relative)
+        original_history = is_history(key)
         from .artifacts import safe_path
         name = safe_path(relative)
         if name.suffix not in {'.md', '.json', '.jsonl', '.txt', '.patch', '.log'} or name.name in {'dataset.jsonl', 'run-config.json'}:
             raise ValueError('文件不在此批次可查看的证据清单中')
+        if score_updates.score_file(relative):
+            from .score_files import current
+            if update := current(self, key):
+                return self._read_snapshot(update['snapshot'], relative, as_text=True)
+        if original_history:
+            return self.history.artifact(key, relative)
         return self._read_published(key, relative, as_text=True)
 
     def _read_published(self, key, name, *, as_text=False):
-        files = self.store.manifest(self._published(key)['snapshot'])
+        return self._read_snapshot(self._published(key)['snapshot'], name, as_text=as_text)
+
+    def _read_snapshot(self, snapshot, name, *, as_text=False):
+        files = self.store.manifest(snapshot)
         if name not in files:
             raise ValueError('文件不在此批次可查看的证据清单中')
         with tempfile.TemporaryDirectory() as temporary:
@@ -271,6 +288,10 @@ class ClusterDashboard(Dashboard):
             raise ValueError('任务不存在')
         job = self.jobs[job_id]
         key = job['key']
+        if job.get('score_update'):
+            tasks = self.queue.tasks(score_updates.slot(key))
+            task = next((t for t in tasks if t['case_id'] == '__score_' + job_id), None)
+            return dict(text=self.redact(self._task_log(task, trace_only)) if task else '', truncated=False)
         tasks = self.queue.tasks(key)
         retry = job['action'] == case_retry.ACTION
         if retry:
@@ -311,7 +332,10 @@ class ClusterDashboard(Dashboard):
         self.sync()
         if job_id not in self.jobs:
             raise ValueError('任务不存在')
-        self.queue.cancel_run(self.jobs[job_id]['key'])
+        job = self.jobs[job_id]
+        if job.get('score_update'):
+            return score_updates.stop(self.queue, job)
+        self.queue.cancel_run(job['key'])
 
     def delete_run(self, key, revision, actor):
         if is_history(key):

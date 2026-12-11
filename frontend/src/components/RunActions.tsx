@@ -92,7 +92,7 @@ export function ActionControls({
 export function SavedAnswerScoreControls({ run, pending, onScore }: {
   run: Run;
   pending: boolean;
-  onScore: (judge: string) => void;
+  onScore: (judge: string, separate: boolean) => void;
 }) {
   const { state } = useWorkbench();
   const controlId = useId();
@@ -107,9 +107,11 @@ export function SavedAnswerScoreControls({ run, pending, onScore }: {
       <Select id={controlId} options={choices} value={judge} onChange={setSelected}
         placeholder="选择裁判模型" style={{ minWidth: 240 }} />
       <Button type="primary" loading={pending} disabled={!judge || actionBlocked(state, run, 'rescore')}
-        onClick={() => { if (judge) onScore(judge); }}>
+        onClick={() => { if (judge) onScore(judge, false); }}>
         {actionLabel('rescore', run)}
       </Button>
+      <Button disabled={pending || !judge || actionBlocked(state, run, 'rescore')}
+        onClick={() => { if (judge) onScore(judge, true); }}>另存为对比批次</Button>
     </Space>
   );
 }

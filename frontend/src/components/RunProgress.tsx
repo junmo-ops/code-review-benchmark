@@ -39,9 +39,10 @@ function Configuration({ run }: { run: Run }) {
 }
 
 function progressStage(run: Run, jobs: Job[]) {
+  if (run.status === 'scoring') return 2;
   if (run.artifacts.some(a => a.report)) return 4;
   if (run.metrics && Object.keys(run.metrics).length) return 3;
-  if (run.can_resume_score || run.status === 'scoring') return 2;
+  if (run.can_resume_score) return 2;
   if (run.completed || ['running','reviewing'].includes(runStatus(run, jobs))) return 1;
   return 0;
 }
@@ -96,7 +97,7 @@ function roundCount(reply?: TextReply) {
 
 function Rounds({ run }: { run: Run }) {
   const config = run.artifacts.find(a => a.path === 'evaluation-config.json');
-  const reply = useRemote<TextReply>(config ? query('/api/artifact', { key: run.key, path: config.path }) : undefined);
+  const reply = useRemote<TextReply>(config ? query('/api/artifact', { key: run.key, path: config.path }) : undefined, 0, run.score_revision);
   const saved = new Map<number, string[]>();
   for (const { path } of run.artifacts) {
     const match = /^metrics\/metrics_ocr_[\d_]+_round_([1-9]\d*)\.json$/.exec(path);
@@ -130,6 +131,11 @@ function ScoreMetrics({ run }: { run: Run }) {
     <Statistic key={title} title={title} value={pct(val)} />)}</div>;
 }
 
+function ScoreAttemptNotice({ status = '' }: { status?: string }) {
+  return ['failed', 'cancelled', 'interrupted'].includes(status)
+    ? <Alert showIcon type="warning" message="本次评分未发布。已发布的结果保持不变，可在执行日志查看原因。" /> : null;
+}
+
 export function RunScoring({ run, pending, profile, onAction }: OperationProps) {
   const { state } = useWorkbench();
   const executable = run.suite === 'ccrab', hasRounds = run.suite === 'aacr' && run.evaluator === 'original';
@@ -138,11 +144,12 @@ export function RunScoring({ run, pending, profile, onAction }: OperationProps) 
     {hasRounds && <Rounds run={run} />}
     <div className="run-panel-body run-content-gap">
       <Typography.Text type="secondary">{scoreSummary(run)}</Typography.Text>
+      <ScoreAttemptNotice status={run.score_attempt_status} />
       <ScoreMetrics run={run} />
       {executable && !run.metrics && <Empty description="等待发布测试结果" />}
       {run.can_resume_score && <div><Button type="primary" disabled={pending || actionBlocked(state, run, 'resume_score')}
         onClick={() => onAction('resume_score', profile, '', false)}>续评</Button></div>}
-      {state.cluster_mode && !executable && <SavedAnswerScoreControls run={run} pending={pending} onScore={judge => onAction('rescore', judge, '', false)} />}
+      {state.cluster_mode && !executable && <SavedAnswerScoreControls run={run} pending={pending} onScore={(judge, separate) => onAction(separate ? 'rescore_copy' : 'rescore', judge, '', false)} />}
       {localScore && <Space><Button disabled={pending || actionBlocked(state, run, 'eval')}
         onClick={() => onAction('eval', profile, '', false)}>评分已有答卷</Button>{run.score_locked_reason}</Space>}
     </div>

@@ -1,4 +1,4 @@
-"""Score a batch's saved answers in a new run."""
+"""Score saved answers without changing their frozen review inputs."""
 import hashlib
 import os
 from pathlib import Path
@@ -30,7 +30,14 @@ def resume_snapshot(row):
 
 
 def resume(app, request):
-    key = identifier(request.get('key'))
+    from . import score_updates
+    key = request.get('key')
+    if not isinstance(key, str):
+        raise ValueError('请选择评分批次')
+    updates = score_updates.records(app.queue, key, compact=True)
+    if updates:
+        return score_updates.resume(app, key, updates[0])
+    identifier(key)
     app.sync()
     row = app.records.get(key)
     snapshot = resume_snapshot(row)
@@ -98,6 +105,7 @@ def _prepare(source, target, view, judge, created):
         raise ValueError('原批次的冻结案例集校验失败')
     dataset = target / 'dataset.jsonl'
     items = checked_instances(dataset, suite.id)
+    selected_digest = _digest(dataset.read_bytes())
     binding_path = source / 'repository-sources.json'
     if binding_path.exists():
         binding = read(binding_path)
@@ -105,13 +113,13 @@ def _prepare(source, target, view, judge, created):
             raise ValueError('原批次的冻结仓库来源校验失败')
         refs = binding['repositories']
         slugs = {item.repo.replace('/', '__') for item in items}
-        save(target / 'repository-sources.json', dict(dataset_sha256=_digest(dataset),
+        save(target / 'repository-sources.json', dict(dataset_sha256=selected_digest,
              repositories={slug: refs[slug] for slug in sorted(slugs)}))
     origin = dict(key=view['key'], total=view['total'], included=len(items), dataset_sha256=source_digest)
     config = dict(original, suite=dict(id=suite.id, identity=suite.identity(), parameters=dict(suite.parameters),
                                        provenance=suite.provenance(dataset)),
                   evaluator=freeze(view['evaluator'], suite), selected_instances=[item.instance_id for item in items],
-                  dataset_sha256=_digest(dataset.read_bytes()), scored_from=origin, created_at=created,
+                  dataset_sha256=selected_digest, scored_from=origin, created_at=created,
                   judge_model=judge['JUDGE_MODEL'], judge_endpoint_sha256=_digest(judge['JUDGE_BASE_URL'].encode()))
     save(target / 'run-config.json', config)
     summary = dict(model=original.get('review_model', view['model']), judge_model=judge['JUDGE_MODEL'],
@@ -175,19 +183,29 @@ def submit(app, request):
         raise ValueError(reason)
     judge = judge_configuration(app, request.get('judge_profile'))
     created = now()
-    name = 'rescore-' + uuid.uuid4().hex
+    separate = request.get('save_as_new', False)
+    if type(separate) is not bool:
+        raise ValueError('另存为对比批次须为布尔值')
+    name = ('rescore-' + uuid.uuid4().hex) if separate else view['key']
     with tempfile.TemporaryDirectory(prefix='saved-answer-scoring-') as folder:
         directory = Path(folder)
         target = directory / 'input'
         target.mkdir()
         source = _restore_source(app, view, row, tasks, directory / 'source')
         summary = _prepare(source, target, view, judge, created)
-        snapshot = app.store.capture(target)
+        snapshot = app.store.put_manifest(app.store.capture_files(target, reuse=True), reuse=True)
     profile = save_run_profile(app, judge)
     job = dict(key=name, id=uuid.uuid4().hex, action='rescore', profile=profile, created_at=created,
                display_name=(view.get('display_name') or view['name']).removesuffix(' · 新评分') + ' · 新评分')
     spec = {key: view[key] for key in ('suite', 'reviewer', 'evaluator')}
     prepared = dict(snapshot=snapshot, summary=summary, runtime_key=retention.PREFIX + RUNTIME)
+    if not separate:
+        from . import score_updates
+        expected = row['job']['id'] if row else None
+        job.update(display_name=view.get('display_name') or view['name'], source_job=expected,
+                   rounds=spec['suite'] == 'aacr' and spec['evaluator'] == 'original')
+        prepared['runtime_key'] = score_updates.RUNTIME
+        return score_updates.enqueue(app.queue, name, job, prepared, app.cluster['pool'], expected)
     app.queue.create_rescore(job, spec, prepared, app.cluster['pool'], view['key'])
     return dict(job_id=job['id'], key=name)
 
@@ -216,11 +234,14 @@ def score(run):
     if not dashboard.summary(run.name):
         raise ValueError('重评分未生成完整的评分结果')
     target = run / 'report.zh-CN.md'
-    if not target.is_file():
+    if os.environ.get('BENCH_SCORE_UPDATE') == '1' or not target.is_file():
         execute('report', suite, items, run, config)
-    report(run, config, [item.safe_id for item in items])
+    if os.environ.get('BENCH_SCORE_UPDATE') != '1':
+        report(run, config, [item.safe_id for item in items])
     note = f"\n> 来源：`{origin['key']}`。本次使用原批次 {origin['included']}/{origin['total']} 份完整答卷。\n\n"
     original = target.read_text(encoding='utf-8')
+    if not original.strip():
+        raise ValueError('重新评分未生成有效报告，保留上次结果')
     if not original.startswith(note):
         target.write_text(note + original, encoding='utf-8')
     if os.environ.get('BENCH_RETAINED_STAGE') != 'rescore':

@@ -2,7 +2,7 @@
 import hashlib
 import uuid
 from application.files import now
-from . import case_retry
+from . import case_retry, score_updates
 from .queue import CaseQueue
 from .contracts import decode, encode, identifier, task_identity
 from .recovery import evidence, finished_status
@@ -82,6 +82,7 @@ class Workflow(CaseQueue):
         with self._locked() as (db, _):
             db.execute('SELECT * FROM bench_scheduler_runs WHERE scope=%s AND run_id=%s', (self.scope, run_id))
             run = db.fetchone()
+            score_updates.check_idle(db, self.scope, run_id)
             if not run or run['aggregate_id'] != expected_task or resume_snapshot(run) != snapshot:
                 raise ValueError('评分状态或保存进度已更新，请刷新后再操作')
             db.execute('SELECT pool FROM bench_scheduler_tasks WHERE scope=%s AND task_id=%s',
@@ -104,7 +105,12 @@ class Workflow(CaseQueue):
         return db.fetchall()
 
     def _after_finish(self, db, lease):
-        if lease.payload['stage'] == 'resource':
+        if job := lease.payload.get('score_job'):
+            db.execute('SELECT status FROM bench_scheduler_tasks WHERE scope=%s AND task_id=%s',
+                       (self.scope, lease.task_id))
+            if db.fetchone()['status'] == 'succeeded':
+                score_updates.after_success(db, self.scope, lease.task_id, job['key'])
+        elif lease.payload['stage'] == 'resource':
             from .resources import publish
             publish(self, db, lease)
         else:
@@ -220,6 +226,7 @@ class Workflow(CaseQueue):
             db.execute('SELECT status FROM bench_scheduler_tasks WHERE scope=%s AND run_id=%s', keys)
             if any(task['status'] not in TERMINAL for task in db.fetchall()):
                 raise ValueError('请等待该测评的任务结束后再删除')
+            score_updates.on_delete(db, self.scope, run_id)
             db.execute('DELETE FROM bench_scheduler_attempts WHERE scope=%s AND task_id IN '
                        '(SELECT task_id FROM bench_scheduler_tasks WHERE scope=%s AND run_id=%s)',
                        (self.scope, *keys))
@@ -259,12 +266,14 @@ class Workflow(CaseQueue):
     def recover_agent(self, run_id, job, case_id, expected):
         from .recovery import requeue
         with self._locked() as (db, _):
+            score_updates.check_idle(db, self.scope, run_id)
             requeue(self, db, run_id, job, case_id, expected)
 
     def retry_failed(self, run_id, job, expected_job):
         with self._locked() as (db, _):
             db.execute('SELECT * FROM bench_scheduler_runs WHERE scope=%s AND run_id=%s', (self.scope, run_id))
             run = db.fetchone()
+            score_updates.check_idle(db, self.scope, run_id)
             if not run or decode(run['job'])['id'] != expected_job:
                 raise ValueError('批次状态已更新，请刷新后重新确认失败案例')
             tasks = case_retry.candidates(run, self._rows(db, run_id))
@@ -282,6 +291,7 @@ class Workflow(CaseQueue):
         with self._locked() as (db, _):
             db.execute('SELECT * FROM bench_scheduler_runs WHERE scope=%s AND run_id=%s', (self.scope, run_id))
             run = db.fetchone()
+            score_updates.check_idle(db, self.scope, run_id)
             if not run or run['status'] not in {'ready', 'succeeded', 'partial', 'failed'}:
                 raise ValueError('批次尚未完成，不能重复执行操作')
             plan = decode(run['plan'])

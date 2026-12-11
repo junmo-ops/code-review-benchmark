@@ -63,6 +63,8 @@ def build(context, keys):
             raise ValueError('所选批次不存在，请返回列表重新选择')
         with open_sources(context, key) as files:
             cfg = files.json('run-config.json') or files.json('config.json')
+            score_cfg = files.json('score-config.json')
+            cfg.update({k:v for k,v in score_cfg.items() if k in ('judge_model','judge_endpoint_sha256','evaluator','judge_parameters')})
             conditions.append(_conditions(files, cfg, detail['cases']))
             evaluation = detail.get('evaluation') or {}
             usage = (_evaluation_usage(evaluation) if cfg.get('evaluation_protocol')

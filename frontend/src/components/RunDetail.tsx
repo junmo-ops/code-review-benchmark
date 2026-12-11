@@ -50,7 +50,7 @@ export function RunDetail({
         throw new Error('当前批次不可执行，请检查任务和版本状态');
       if (action === 'workflow' && task)
         throw new Error('一键流程请选全部案例；单例请使用检视按钮');
-      const target = { action, key: runKey };
+      const target = { action: serverAction(action), key: runKey };
       const options = {
         profile,
         task: task || undefined,
@@ -59,13 +59,13 @@ export function RunDetail({
       };
       const result = await api<JobReply>('/api/jobs', {
         ...target,
-        ...(action === 'rescore' ? { judge_profile: profile } :
+        ...(target.action === 'rescore' ? { judge_profile: profile, save_as_new: action === 'rescore_copy' } :
           action === 'retry_failed' ? { expected_job: record.retry_failed?.job_id } :
           action === 'resume_score' ? {} : options),
       });
       await refresh();
       if (!current()) return;
-      if (action === 'rescore') openRun(result.key, result.job_id);
+      if (action === 'rescore_copy') openRun(result.key, result.job_id, 'log');
       else onTab('log', result.job_id);
     });
   const start = (action: string, profile: string, task = '', retry = false) => {
@@ -77,7 +77,7 @@ export function RunDetail({
       });
       return;
     }
-    if (['review', 'eval', 'rescore', 'resume_score', 'retry_failed', 'report', 'workflow', 'resume', 'recover', 'compare-martian'].includes(action)) {
+    if (['review', 'eval', 'rescore', 'rescore_copy', 'resume_score', 'retry_failed', 'report', 'workflow', 'resume', 'recover', 'compare-martian'].includes(action)) {
       modal.confirm({
         title: `开始${record ? actionLabel(action, record) : actions[action]}？`,
         content: action === 'retry_failed' ? retryDescription(record?.retry_failed?.count ?? 0)
@@ -214,11 +214,19 @@ function retryDescription(count: number) {
   return `将沿用原批次配置重试 ${count} 个失败案例，可能产生模型用量。已完成答卷和已发布的评分会保留。`;
 }
 
-function actionDescription(action: string, task: string, run?: Run) {
+function serverAction(action: string) { return action === 'rescore_copy' ? 'rescore' : action; }
+
+function scoreDescription(action: string) {
   if (action === 'resume_score')
     return '使用该批次原有的裁判配置和评分进度，复用已完成的轮次和成功请求，只补发失败或未执行的裁判请求。';
   if (action === 'rescore')
-    return '使用已保存的完整答卷新建评分批次。调用所选裁判可能产生模型用量。';
+    return '使用原批次已完成的答卷。新评分和报告成功后一起更新；失败或取消时保留原结果。调用裁判可能产生模型用量。';
+  if (action === 'rescore_copy') return '使用这些答卷另建一个对比批次，原评分保持不变。调用裁判可能产生模型用量。';
+}
+
+function actionDescription(action: string, task: string, run?: Run) {
+  const scoring = scoreDescription(action);
+  if (scoring) return scoring;
   const scoreLock = run?.score_locked_reason;
   if (action === 'recover' && run?.distributed)
     return `继续查询 ${task || '所选案例'} 已保存的服务任务，不创建新任务。保留首次超时与后续查询记录。${scoreLock ?? '取得完整答卷后统一评分。'}`;

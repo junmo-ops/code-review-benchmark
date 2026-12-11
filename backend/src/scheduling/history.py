@@ -83,6 +83,8 @@ class RunHistory:
                 return False
             if record['digest'] != expected:
                 raise ValueError('历史测评已更新，请刷新后重新确认删除')
+            from .score_updates import on_delete
+            on_delete(db, queue.scope, key)
             self.state._put(db, state_key, dict(deleted_at=now(), deleted_by=actor), row['revision'])
         return True
 
