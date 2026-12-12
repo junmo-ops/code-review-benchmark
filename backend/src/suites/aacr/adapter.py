@@ -3,13 +3,15 @@ import hashlib,json,subprocess,sys
 from pathlib import Path
 from runner.contracts import ReviewCase
 from runner.storage import ROOT
+from .decision import VERSION, MAX_INVALID
 from vendor.aacr.evaluation.schema import load_instances
 
 class AACRSuite:
     id = "aacr"
     name = "AACR-Bench"
     version = "1"
-    parameters = {"eval_rounds": 3, "line_k": 1}
+    parameters = {"eval_rounds": 3, "line_k": 1, "original_decision": VERSION,
+                  "max_invalid_responses": MAX_INVALID}
     required_capabilities = frozenset({"git_range", "findings"})
 
     def load_cases(self, dataset):
@@ -27,7 +29,7 @@ class AACRSuite:
                  for p in sorted(paths)}
         return {"id": self.id, "name": self.name, "adapter_version": self.version,
                 "required_capabilities": sorted(self.required_capabilities),
-                "evaluator": "aacr-inherited-local-snapshot", "files": files}
+                "evaluator": "aacr-inherited-local-snapshot", "original_decision": VERSION, "files": files}
 
     def provenance(self, dataset):
         manifest = json.loads((ROOT / "data/sources/aacr/provenance.json").read_text(encoding="utf-8"))

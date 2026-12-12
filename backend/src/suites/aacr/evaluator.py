@@ -5,6 +5,7 @@ from runner.storage import ROOT,save,safe_json
 from .evaluation_resume import prepare_scope, prepare_state, evaluate_rounds
 from .judge_transport import JudgeTransport, REQUEST_TIMEOUT, RETRY_DELAYS, RETRY_HTTP_STATUSES
 from .upstream import activate
+from .decision import VERSION, MAX_INVALID
 activate()
 from schema import load_instances
 
@@ -30,6 +31,10 @@ def load_judge_config():
 
 
 def stage_eval(instances, run, config):
+    parameters = config.get('suite', {}).get('parameters', {})
+    if (parameters.get('original_decision') != VERSION or parameters.get('max_invalid_responses') != MAX_INVALID
+            or config.get('suite', {}).get('identity', {}).get('original_decision') != VERSION):
+        raise ValueError('AACR 原始判定协议不兼容，请保留历史证据并新建评分批次')
     instances = prepare_scope(load_instances(run / 'dataset.jsonl'), run)
     if not instances:
         raise SystemExit("没有可评分的完整答卷；请先完成至少一个案例。")
@@ -51,26 +56,37 @@ def stage_eval(instances, run, config):
 
 
 def _evaluate_with_transport(instances, run, config):
-    import judge  # noqa: E402
+    import judge, evaluate
     if judge.USE_MOCK_LLM:
         raise SystemExit("裁判误设为 Mock，停止评分")
     transport = JudgeTransport(run)
     original, client = judge.match_semantic, judge._llm_client
 
+    build_reference = evaluate.build_reference_comments
+
+    def track_case(instance):
+        transport.instance_id = instance.instance_id
+        return build_reference(instance)
+
     async def checked_match(reference, generated):
         transport.last_record = None
-        decision = await original(reference, generated)
+        # Keep the pinned prompt and model parameters. Never use the inherited
+        # substring verdict or its exception-to-negative fallback.
+        await original(reference, generated)
         if transport.last_error or not transport.last_record or transport.last_record.get('status') != 'success':
-            raise RuntimeError('裁判请求失败或证据校验失败，进度已保存；可再次点击评分续评')
-        return decision
+            raise RuntimeError(transport.last_error or '裁判请求未取得有效判定，停止评分')
+        return dict(is_similar=transport.last_record['decision'] == 'yes',
+                    reason=transport.last_record['answer'])
 
     judge._llm_client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=transport.create)))
+    evaluate.build_reference_comments = track_case
     judge.match_semantic = checked_match
     status = "failed"
     try:
         evaluate_rounds(instances, run, config, transport)
         status = "complete"
     finally:
+        evaluate.build_reference_comments = build_reference
         judge.match_semantic, judge._llm_client = original, client
         _save_audit(run, config, transport.records, status)
 
@@ -79,6 +95,7 @@ def _save_audit(run, config, records, status):
     usage, coverage = _usage_summary(records)
     save(run / 'judge-audit.json', dict(status=status, mock=False, judge_model=os.environ['JUDGE_MODEL'],
          judge_usage_only=usage, judge_usage_coverage=coverage,
+         decision_version=VERSION, max_invalid_responses=MAX_INVALID,
          requests=records, semantic_matches=[], eval_rounds=config.get('eval_rounds', 3),
          transport=dict(request_timeout_seconds=REQUEST_TIMEOUT, retry_delays_seconds=list(RETRY_DELAYS),
                         retry_http_statuses=sorted(RETRY_HTTP_STATUSES))))
@@ -116,4 +133,12 @@ def stage_report(run, config):
     os.environ.setdefault("REPORT_API_KEY", os.environ["JUDGE_API_KEY"])
     os.environ.setdefault("REPORT_MODEL", os.environ["JUDGE_MODEL"])
     from .report import generate_report
-    print("中文报告：", asyncio.run(generate_report(run)))
+    path = asyncio.run(generate_report(run))
+    if audit.get('decision_version'):
+        with path.open('a', encoding='utf-8') as stream:
+            stream.write(f"\n## 原始裁判判定协议\n\n`{audit['decision_version']}` 仅接收独立 yes/no"
+                         "（忽略大小写、首尾空白，可带单个句号或感叹号）。"
+                         f"每轮每个比较累计最多 {audit['max_invalid_responses']} 次无效回答，达到上限停止。"
+                         f"每次执行请求超时 {audit['transport']['request_timeout_seconds']} 秒，"
+                         f"重试等待 {audit['transport']['retry_delays_seconds']} 秒，失败用量见裁判审计。\n")
+    print("中文报告：", path)

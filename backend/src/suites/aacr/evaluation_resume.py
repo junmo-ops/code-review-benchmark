@@ -8,6 +8,7 @@ from pathlib import Path
 from runner.storage import save, validate_answer
 from reviewers.lcr.adapter import answer_session_failures
 from .judge_transport import REQUEST_BUDGET
+from .decision import VERSION, MAX_INVALID
 
 
 def read(path):
@@ -55,12 +56,15 @@ def prepare_scope(all_instances, run):
 
 
 def prepare_state(instances, run, config):
-    expected = dict(suite_id='aacr', suite_identity=config.get('suite', {}).get('identity'),
+    expected = dict(decision_version=VERSION, max_invalid_responses=MAX_INVALID,
+                    suite_id='aacr', suite_identity=config.get('suite', {}).get('identity'),
                     judge_model=config['judge_model'], judge_endpoint_sha256=config['judge_endpoint_sha256'],
                     eval_rounds=config.get('eval_rounds', 3), line_k=config.get('line_k', 1))
     path = run / 'evaluation-config.json'
     if path.exists() and read(path) != expected:
         raise ValueError('评分配置已变化，拒绝复用旧评分')
+    if (run / 'judge-requests.json').exists() and not (path.exists() and (run / 'evaluation-resume.json').exists()):
+        raise ValueError('已有裁判请求缺少冻结协议或答卷摘要，拒绝续评')
     if (run / 'metrics').exists() and not path.exists():
         raise ValueError('已有评分目录缺少冻结评分配置，拒绝覆盖')
     audit = run / 'judge-audit.json'

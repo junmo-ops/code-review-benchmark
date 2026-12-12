@@ -6,6 +6,7 @@ import os
 from types import SimpleNamespace
 
 from runner.storage import save
+from .decision import VERSION, MAX_INVALID, parse
 
 REQUEST_TIMEOUT = 180
 RETRY_DELAYS = (10, 30)
@@ -18,8 +19,10 @@ def fingerprint(value):
 
 
 def successful(record):
-    answer = record.get('answer')
-    return record.get('status') == 'success' and isinstance(answer, str) and bool(answer.strip())
+    decision = parse(record.get('answer'))
+    return (record.get('status') == 'success' and record.get('decision_version') == VERSION
+            and record.get('finish_reason') == 'stop' and decision is not None
+            and record.get('decision') == decision and 'invalid_reason' not in record)
 
 
 class IncompleteResponse(ValueError):
@@ -33,16 +36,20 @@ def retryable(error):
             or status in RETRY_HTTP_STATUSES)
 
 
-def response_answer(response):
-    if not response.choices:
-        raise IncompleteResponse('裁判未返回选择项')
-    choice = response.choices[0]
-    if getattr(choice, 'finish_reason', 'stop') != 'stop':
-        raise IncompleteResponse('裁判回答被截断或未正常结束')
-    answer = choice.message.content
-    if not isinstance(answer, str) or not answer.strip():
-        raise IncompleteResponse('裁判返回空回答')
-    return answer
+def record_response(response, record):
+    record['usage'] = response.usage.model_dump() if response.usage else None
+    choice = response.choices[0] if response.choices else None
+    record['finish_reason'] = getattr(choice, 'finish_reason', None)
+    record['answer'] = choice.message.content if choice else None
+    if len(response.choices) != 1:
+        record['extra_answers'] = [item.message.content for item in response.choices[1:]]
+        raise IncompleteResponse('裁判必须只返回一个回答')
+    if record['finish_reason'] != 'stop':
+        raise IncompleteResponse('裁判未正常结束')
+    record['decision'] = parse(record['answer'])
+    if record['decision'] is None:
+        raise IncompleteResponse('裁判未明确回答 yes 或 no')
+    record['status'] = 'success'
 
 
 class JudgeTransport:
@@ -56,8 +63,9 @@ class JudgeTransport:
         self.checkpoints = json.loads(path.read_text()) if path.exists() else {}
         if not isinstance(self.checkpoints, dict):
             raise ValueError('裁判检查点格式无效')
-        self.legacy = [i for i, record in enumerate(self.records) if 'round' not in record]
-        self.cursor = 0
+        self.instance_id = None
+        self.invalid = {}
+        self.attempts = {}
         self.round = 0
         self.position = 0
         self.strict_replay = False
@@ -65,9 +73,19 @@ class JudgeTransport:
         self.last_error = None
         # Recover a success saved immediately before a crash writing its index.
         for i, record in enumerate(self.records):
-            if successful(record) and 'round' in record:
-                key = f"{record['round']}:{record['request_no']}"
-                self.checkpoints.setdefault(key, dict(index=i, request_sha256=record['request_sha256']))
+            self._restore(i, record)
+
+    def _restore(self, index, record):
+        if record.get('decision_version') != VERSION:
+            raise ValueError('旧裁判请求不能按新协议续评')
+        key = f"{record['round']}:{record['request_no']}"
+        self.attempts[key] = self.attempts.get(key, 0) + 1
+        if record.get('error_type') == 'IncompleteResponse':
+            self.invalid[key] = self.invalid.get(key, 0) + 1
+        if record.get('status') == 'success':
+            if not successful(record):
+                raise ValueError('已有裁判判定与原文不一致')
+            self.checkpoints.setdefault(key, dict(index=index, request_sha256=record['request_sha256']))
 
     def begin_round(self, index, completed):
         self.round, self.position = index, 0
@@ -89,22 +107,10 @@ class JudgeTransport:
             record = self.records[index]
             if record.get('prompt_sha256') != fingerprint(kwargs['messages']):
                 raise ValueError('裁判检查点引用了不同的请求')
-            if index in self.legacy:
-                self.cursor = max(self.cursor, self.legacy.index(index) + 1)
+            if (record.get('round'), record.get('request_no'), record.get('instance_id')) != (
+                    self.round, self.position, self.instance_id) or record.get('request_sha256') != request_hash:
+                raise ValueError('裁判检查点轮次、案例或请求不一致')
             return record
-        return self._legacy_cached(key, kwargs, request_hash)
-
-    def _legacy_cached(self, key, kwargs, request_hash):
-        message_hash = fingerprint(kwargs['messages'])
-        while self.cursor < len(self.legacy):
-            index = self.legacy[self.cursor]
-            record = self.records[index]
-            if record.get('prompt_sha256') != message_hash:
-                raise ValueError('旧裁判请求与当前答卷不一致，拒绝自动重新评分')
-            self.cursor += 1
-            if successful(record):
-                self._remember(key, index, request_hash)
-                return record
         return None
 
     def _replay(self, record):
@@ -120,7 +126,7 @@ class JudgeTransport:
         try:
             return await self._create_or_replay(kwargs)
         except BaseException as error:
-            self.last_error = type(error).__name__
+            self.last_error = str(error) if isinstance(error, (ValueError, RuntimeError)) else type(error).__name__
             raise
 
     async def _create_or_replay(self, kwargs):
@@ -133,9 +139,12 @@ class JudgeTransport:
         return await self._request(key, kwargs)
 
     async def _request(self, key, kwargs):
+        if self.invalid.get(key, 0) >= MAX_INVALID:
+            raise ValueError('无效裁判回答已达上限，禁止继续调用')
         for attempt in range(len(RETRY_DELAYS) + 1):
             try:
-                response = await self._one_request(kwargs, attempt)
+                self.attempts[key] = self.attempts.get(key, 0) + 1
+                response = await self._one_request(kwargs, self.attempts[key])
                 self._remember(key, len(self.records) - 1, fingerprint(kwargs))
                 return response
             except Exception as error:
@@ -143,6 +152,10 @@ class JudgeTransport:
                 reason = f'HTTP {status}' if status is not None else '未返回 HTTP 状态码'
                 failure = (f'裁判请求失败（{reason}，{type(error).__name__}），'
                            f'第 {self.round} 轮请求 {self.position}')
+                if isinstance(error, IncompleteResponse):
+                    self.invalid[key] = self.invalid.get(key, 0) + 1
+                    if self.invalid[key] >= MAX_INVALID:
+                        raise RuntimeError(f'{failure}。无效裁判回答已达上限，停止评分') from None
                 if not retryable(error) or attempt == len(RETRY_DELAYS):
                     raise RuntimeError(f'{failure}。进度已保存，可再次评分续评') from None
                 delay = RETRY_DELAYS[attempt]
@@ -152,7 +165,8 @@ class JudgeTransport:
     async def _one_request(self, kwargs, attempt):
         from openai import AsyncOpenAI
         record = dict(prompt_sha256=fingerprint(kwargs['messages']), request_sha256=fingerprint(kwargs),
-                      round=self.round, request_no=self.position, attempt=attempt + 1)
+                      round=self.round, request_no=self.position, attempt=attempt,
+                      instance_id=self.instance_id, decision_version=VERSION, decision=None)
         self.records.append(record)
         self.last_record = record
         # Record in-flight requests too; a killed process must not look successful.
@@ -162,11 +176,11 @@ class JudgeTransport:
             async with AsyncOpenAI(api_key=os.environ['JUDGE_API_KEY'], base_url=os.environ['JUDGE_BASE_URL'],
                                    timeout=REQUEST_TIMEOUT, max_retries=0) as client:
                 response = await client.chat.completions.create(**kwargs)
-            usage = response.usage.model_dump() if response.usage else None
-            record['usage'] = usage
-            record.update(answer=response_answer(response), status='success')
+            record_response(response, record)
             return response
         except Exception as error:
+            if isinstance(error, IncompleteResponse):
+                record['invalid_reason'] = str(error)
             record.update(status='failed', error_type=type(error).__name__, http_status=getattr(error, 'status_code', None))
             raise
         finally:
