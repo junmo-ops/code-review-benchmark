@@ -109,10 +109,10 @@ def ensure_compatible(suite, reviewer):
     if missing:
         raise ValueError("检视工具不支持该案例集所需能力：" + ", ".join(sorted(missing)))
 
-# Martian uses the AACR case loader but never executes the original judge.
+# Review and Martian only need the unchanged AACR case loader.
 # Project only these pinned C01 file revisions onto the pre-C01 manifest.
 # The original evaluator must never use this compatibility path.
-_MARTIAN_AACR_FILES = {
+_PRE_C01_FILES = {
     'adapter.py': (
         '339b2ccc653ed8c65b0fa88f85a61f101d31f418212527a3c3ecd98fe8ffbff5',
         'ad8ae8c895b2163c855b39eaf1215b816f6817835c0b070e54b33138fb30d51e',
@@ -136,31 +136,43 @@ _MARTIAN_AACR_FILES = {
 }
 
 
-def _martian_legacy_identity(current):
+# Pinned alternative line endings of the four pre-C01 sources.
+_PRE_C01_ALTERNATES = {
+    'adapter.py': '5e4b764b71f1ec05befffc6502affee9fc5b43d555a33ae304bc5ec37439b767',
+    'evaluation_resume.py': 'f080fee006e8ab2bc379418e294bd0fd47803f2983492cfe7a0edb60b32de29f',
+    'evaluator.py': '9ab605d2097f56bc577f5bd3eec5a4fb95574792753b4adeaf4e378c92ac8851',
+    'judge_transport.py': '5336e33cbbc95808d141b66732d8be9b118721512a71d907fd984376294242df',
+}
+
+
+def _legacy_aacr_identity(current, frozen):
     identity = dict(current)
     identity.pop('original_decision', None)
     files = dict(identity['files'])
-    for filename, (previous, lf, crlf) in _MARTIAN_AACR_FILES.items():
+    for filename, (previous, lf, crlf) in _PRE_C01_FILES.items():
         path = 'backend/src/suites/aacr/' + filename
+        if path not in files:
+            path = path.replace('/', '\\')
         if files.get(path) not in (lf, crlf):
             return current
         if previous is None:
             del files[path]
         else:
-            files[path] = previous
+            alternative = _PRE_C01_ALTERNATES[filename]
+            files[path] = alternative if frozen.get('files', {}).get(path) == alternative else previous
     return dict(identity, files=files)
 
 
-def _valid_suite(config, suite, frozen):
+def _valid_suite(config, suite, frozen, review_only):
     current = suite.identity()
     if compatible_frozen_identity(frozen, current, suite.id):
         return True
-    if suite.id != 'aacr' or config.get('evaluator', {}).get('id') != 'martian':
+    if suite.id != 'aacr' or (not review_only and config.get('evaluator', {}).get('id') != 'martian'):
         return False
-    return compatible_frozen_identity(frozen, _martian_legacy_identity(current), suite.id)
+    return isinstance(frozen, dict) and compatible_frozen_identity(frozen, _legacy_aacr_identity(current, frozen), suite.id)
 
 
-def resolve_run_suite(config, verify=True):
+def resolve_run_suite(config, verify=True, *, review_only=False):
     frozen = config.get("suite")
     if frozen is None:
         if config.get("schema_version", 1) != 1:
@@ -168,6 +180,6 @@ def resolve_run_suite(config, verify=True):
         # Existing batches in this engineering project used only the AACR adapter.
         return get_suite("aacr")
     suite = get_suite(frozen["id"])
-    if verify and not _valid_suite(config, suite, frozen["identity"]):
+    if verify and not _valid_suite(config, suite, frozen["identity"], review_only):
         raise ValueError("案例集适配器或评分器已变化；请恢复原版本或创建新批次")
     return suite

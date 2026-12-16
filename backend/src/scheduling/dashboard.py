@@ -25,7 +25,19 @@ class ClusterQueries:
 
     def detail(self, key):
         view = self._base_detail(key)
-        return score_updates.apply(view, score_updates.records(self.app.queue, key)) if view else None
+        if not view:
+            return None
+        from .rescore import resume_snapshot, saved_reason
+        updates = score_updates.records(self.app.queue, key)
+        view = score_updates.apply(view, updates)
+        if view.get('metrics') and view['suite'] == 'aacr' and view['evaluator'] == 'original' and not view.get('score_protocol'):
+            view['score_protocol'] = '历史版本未记录'
+        if view.get('can_resume_score'):
+            snapshot = score_updates.resumable(updates[0]) if updates else resume_snapshot(self.app.records.get(key))
+            if snapshot:
+                reason = saved_reason(self.app.store, snapshot)
+                view.update(can_resume_score=not reason, resume_blocked_reason=reason)
+        return view
 
     def _base_detail(self, key):
         if is_history(key):

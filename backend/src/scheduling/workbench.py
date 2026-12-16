@@ -20,7 +20,7 @@ def _read(queue):
             "JSON_EXTRACT(plan,'$.history_source') AS history_source,"
             "JSON_EXTRACT(plan,'$.cases[*].id') AS planned_ids,prepared IS NOT NULL AS prepared,"
             "JSON_EXTRACT(prepared,'$.summary.cases[*].id') AS initial_ids,"
-            "JSON_EXTRACT(result,'$.snapshot') AS snapshot,"
+            "JSON_EXTRACT(result,'$.snapshot') AS snapshot,JSON_EXTRACT(result,'$.resume_ready') AS resume_ready,"
             "JSON_EXTRACT(result,'$.summary.cases[*].scored') AS scored_flags,"
             f"JSON_REMOVE(JSON_EXTRACT(prepared,'$.summary'),{SUMMARY_PATHS}) AS initial,"
             f"JSON_REMOVE(JSON_EXTRACT(result,'$.summary'),{SUMMARY_PATHS}) AS summary "
@@ -60,7 +60,7 @@ def _card(row, counts):
                 created=row['created_at'].replace(tzinfo=timezone.utc).isoformat(),
                 reviewer=spec['reviewer'], suite=spec['suite'], evaluator=spec['evaluator'],
                 status=_batch_status(status, view), total=len(ids),
-                can_resume_score=bool(resume_snapshot(record)),
+                can_resume_score=bool(resume_snapshot(record)) and decode(row['resume_ready']) is True,
                 retry_failed=dict(count=retry, job_id=job['id']) if retry else None)
     if view.get('metrics') and aggregate.get('scored_cases') is None:
         view['scored_cases'] = published_count(decode(row['scored_flags']) or [], len(ids))

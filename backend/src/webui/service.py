@@ -215,6 +215,11 @@ class Dashboard:
         return status, covered
 
     def _score_lock_reason(self, key, cases, summary):
+        from application.score_protocol import local_block
+        if not key.startswith(('mcr/', 'ccrab/')):
+            reason = local_block(self.run_dir(key), self.config(key))
+            if reason:
+                return reason
         return self._existing_score_message(key, cases) if summary else None
 
     def _existing_score_message(self, key, cases=None):
@@ -243,7 +248,7 @@ class Dashboard:
             else:
                 from suites.registry import resolve_run_suite
                 from scoring.registry import verify
-                resolve_run_suite(cfg)
+                resolve_run_suite(cfg, review_only=True)
                 verify(cfg)
             return None
         except (ValueError, KeyError, OSError):
@@ -260,6 +265,7 @@ class Dashboard:
         total, completed = len(cases), sum(c['status'] == 'complete' for c in cases)
         score_status, scored_cases = self._score_status(key, cases, summary)
         from runner.evaluation import summary as execution_summary
+        from application.score_protocol import protocol, protocol_label
         evaluation = execution_summary(self.run_dir(key), cfg, [c['id'].replace('/', '__') for c in cases])
         return dict(key=key, evaluation=evaluation, compatibility_warning=self.compatibility(key), name=key.split('/')[-1], suite='mcr' if mcr else cfg.get('suite', {}).get('id', 'aacr'),
                     simulation=cfg.get('simulation',False), reviewer=cfg.get('reviewer', 'lcr'), model=cfg.get('review_model', '—'), judge_model=cfg.get('judge_model', '—'),
@@ -273,6 +279,7 @@ class Dashboard:
                     created=cfg.get('created_at', datetime.datetime.fromtimestamp((self.run_dir(key)/'run-config.json').stat().st_mtime, datetime.timezone.utc).isoformat()),
                     status='simulation_complete' if cfg.get('simulation') and all(c['status']=='simulation_complete' for c in cases) else score_status,
                     completed=completed, total=total, scored_cases=scored_cases, cases=cases, metrics=summary, artifacts=reports,
+                    score_protocol=protocol_label(protocol(cfg, {})) if summary and not mcr else None,
                     score_locked_reason=self._score_lock_reason(key, cases, summary),
                     timeout_minutes=cfg.get('timeout_minutes', 10), concurrency=cfg.get('case_jobs', 1),
                     max_case_retries=cfg.get('max_case_retries', 1 if cfg.get('reviewer', 'lcr') == 'lcr' else 0),

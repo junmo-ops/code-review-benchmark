@@ -112,10 +112,16 @@ def review(payload, data, run):
 def aggregate(payload, run):
     cfg = read(run / 'run-config.json')
     action = payload.get('action', 'eval')
-    if action == 'eval' and not cfg.get('simulation'):
+    from application.score_protocol import legacy_original
+    preserve = legacy_original(cfg)
+    if preserve:
+        from suites.registry import resolve_run_suite
+        resolve_run_suite(cfg, review_only=True)
+        print('旧版 AACR 批次已保留原评分和报告。请在评分进度中使用新版协议评分。', flush=True)
+    if action == 'eval' and not preserve and not cfg.get('simulation'):
         from application.planning import ExecutionPlanner
         command(run, 'eval', timeout=ExecutionPlanner._scoring_budget(cfg, run) + 60)
-    if not cfg.get('simulation'):
+    if not preserve and not cfg.get('simulation'):
         command(run, 'report')
     if retention.enabled(payload) and cfg['reviewer'] != 'lcr':
         from reviewers.registry import get_reviewer

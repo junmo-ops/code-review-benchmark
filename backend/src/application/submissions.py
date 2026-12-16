@@ -36,6 +36,7 @@ class SubmissionService:
         cfg = self.context.config(key)
         if cfg.get('reviewer') == 'dsh_skill' and request.get('retry'):
             raise ValueError('DSH 失败检视须新建批次，不在原批次重跑')
+        self._check_protocol(key, action, cfg)
         warning = self.context.compatibility(key)
         if warning and (action != 'export' or key.startswith('mcr/')):
             raise ValueError(warning)
@@ -49,6 +50,17 @@ class SubmissionService:
                 raise ValueError('c-CRAB 单例实验不支持恢复或自动重试')
         self._case_selection(key, action, request.get('task'))
         return key
+
+    def _check_protocol(self, key, action, cfg):
+        from .score_protocol import local_block, legacy_original
+        if '/' in key:
+            return
+        if action == 'report' and legacy_original(cfg):
+            raise ValueError('旧版报告可继续查看，重新生成需恢复原评分环境。')
+        if action == 'eval':
+            reason = local_block(self.context.run_dir(key), cfg)
+            if reason:
+                raise ValueError(reason)
 
     def _case_selection(self, key, action, task):
         if task and task not in {case['id'] for case in self.context.cases(key)}:

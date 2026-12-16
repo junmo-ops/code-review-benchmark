@@ -3,6 +3,7 @@ import hashlib
 import json
 import math
 from .files import read
+from .score_protocol import protocol, protocol_label
 from runner.review_timing import with_review_duration
 from webui.review_sources import open_sources
 from webui.scoring_scope import published_score_count
@@ -65,7 +66,10 @@ def build(context, keys):
             cfg = files.json('run-config.json') or files.json('config.json')
             score_cfg = files.json('score-config.json')
             cfg.update({k:v for k,v in score_cfg.items() if k in ('judge_model','judge_endpoint_sha256','evaluator','judge_parameters')})
-            conditions.append(_conditions(files, cfg, detail['cases']))
+            scoring = score_cfg or cfg
+            decision = protocol(scoring, files.json('evaluation-config.json')) if detail['suite'] == 'aacr' else None
+            conditions.append(dict(_conditions(files, cfg, detail['cases']), decision=decision))
+            detail = dict(detail, score_protocol=protocol_label(decision))
             evaluation = detail.get('evaluation') or {}
             usage = (_evaluation_usage(evaluation) if cfg.get('evaluation_protocol')
                      else _usage(files, detail['cases']))
@@ -83,6 +87,7 @@ def _warnings(rows, conditions):
             warnings.append(label + '有缺失记录，无法确认一致。')
         elif len(set(values)) > 1:
             warnings.append(label + '不同，请结合差异解读结果。')
+    _protocol_warnings(conditions, warnings)
     if len({row['run']['suite'] for row in rows}) > 1:
         warnings.append('案例集协议不同，分数不能直接排名。')
     if any(row['run'].get('simulation') for row in rows):
@@ -90,6 +95,14 @@ def _warnings(rows, conditions):
     if any(not row['run'].get('metrics') for row in rows):
         warnings.append('部分批次尚无评分，未完成项不计零分。')
     return warnings
+
+
+def _protocol_warnings(conditions, warnings):
+    decisions = [c['decision'] for c in conditions if c['decision']]
+    if len(set(decisions)) > 1:
+        warnings.append('AACR 原始评分协议或参数不同，分差可能来自判定规则变化。请使用相同协议重新评分后再比较。')
+    if any(None in values for values in decisions):
+        warnings.append('部分 AACR 批次未完整记录判定版本或参数，无法确认评分条件一致。')
 
 
 def _evaluation_usage(data):

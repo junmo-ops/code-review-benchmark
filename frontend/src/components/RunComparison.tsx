@@ -75,6 +75,7 @@ function Conditions({ items }: { items: Item[] }) {
           value: ({ run }) => suiteName(state, run.suite) + ' / ' + evaluatorName(asBatch(run)),
         },
         { label: '裁判', value: ({ run }) => run.judge_model || '未记录' },
+        { label: 'AACR 原始判定协议', value: ({ run }) => run.score_protocol || '—' },
         { label: '已评分 / 计划', value: ({ run }) => scoreCount(run) + ' / ' + run.total },
       ]}
     />

@@ -22,13 +22,14 @@ def _rows(db, scope, key=None, *, compact=False):
     query = ("SELECT task_id,status,JSON_EXTRACT(payload,'$.score_job') AS job,"
              "JSON_EXTRACT(result,'$.snapshot') AS snapshot,JSON_EXTRACT(checkpoint,'$.snapshot') AS checkpoint,"
              "JSON_EXTRACT(COALESCE(result,checkpoint),'$.resume_ready') AS resume_ready,"
+             "JSON_EXTRACT(COALESCE(result,checkpoint),'$.resume_reason') AS resume_reason,"
              + summary + ' AS summary FROM bench_scheduler_tasks WHERE scope=%s AND ' + FILTER)
     args = (scope,)
     if key is not None:
         query += ' AND run_id=%s'
         args += (slot(key),)
     db.execute(query + " ORDER BY (status='succeeded'),created_at DESC,task_id DESC", args)
-    fields = ('job', 'summary', 'snapshot', 'checkpoint', 'resume_ready')
+    fields = ('job', 'summary', 'snapshot', 'checkpoint', 'resume_ready', 'resume_reason')
     return [{**row, **{k: decode(row[k]) for k in fields}} for row in db.fetchall()]
 
 
@@ -43,6 +44,7 @@ def published(rows):
 
 def resumable(row):
     return (row and row['status'] in {'failed', 'cancelled', 'interrupted'} and row['job'].get('rounds') and row['resume_ready']
+            and not row.get('resume_reason')
             and (row['snapshot'] or row['checkpoint']))
 
 
@@ -98,10 +100,11 @@ def enqueue(queue, key, job, prepared, pool, expected=None, resume_id=None):
 
 
 def resume(app, key, latest):
-    from .rescore import RESUME_FILES
+    from .rescore import require_progress
     snapshot = resumable(latest)
-    if not snapshot or not RESUME_FILES.issubset(app.store.manifest(snapshot)):
-        raise ValueError('本次评分没有完整的续评记录')
+    if not snapshot:
+        raise ValueError(latest.get('resume_reason') or '本次评分没有完整的续评记录')
+    require_progress(app.store, snapshot)
     job = dict(latest['job'], id=uuid.uuid4().hex, action='resume_score', created_at=now())
     return enqueue(app.queue, key, job, dict(snapshot=snapshot, runtime_key=RUNTIME), app.cluster['pool'],
                    expected=job.get('source_job'), resume_id=latest['task_id'])
@@ -127,17 +130,25 @@ def score_file(name):
         'translation-audit.json', 'report.zh-CN.md'})
 
 
+def _blocked_reason(row):
+    if row['status'] in {'failed', 'cancelled', 'interrupted'} and row['job'].get('rounds'):
+        return row.get('resume_reason')
+    return None
+
+
 def apply(view, rows):
     if view and view.get('score_locked_reason') and view.get('completed') and not view.get('rescore_blocked_reason'):
         view = dict(view, score_locked_reason=None)
     if not view or not rows:
         return view
     view = dict(view, can_resume_score=bool(resumable(rows[0])), score_attempt_status=rows[0]['status'])
+    view['resume_blocked_reason'] = _blocked_reason(rows[0])
     row = published(rows)
     if row:
         summary = row['summary']
         view.update({k: summary[k] for k in ('metrics', 'judge_model', 'scored_cases')})
         view['score_revision'] = row['job']['id']
+        view['score_protocol'] = summary.get('score_protocol')
         if view.get('status') not in {'reviewing', 'scoring', 'cancelling'}:
             view['status'] = 'scored' if view['total'] == view['scored_cases'] else 'partial_scored'
         view.pop('score_locked_reason', None)

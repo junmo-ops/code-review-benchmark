@@ -81,6 +81,8 @@ export interface Run {
   total: number;
   completed: number;
   scored_cases?: number;
+  score_protocol?: string;
+  resume_blocked_reason?: string;
   score_revision?: string;
   score_attempt_status?: string;
   score_locked_reason?: string;

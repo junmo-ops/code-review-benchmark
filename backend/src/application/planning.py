@@ -219,6 +219,8 @@ class ExecutionPlanner:
         cfg = self.context.config(key)
         steps = [] if mcr and cfg['reviewer'] == 'llm_direct' else [('prepare-repos' if mcr else 'check', None, None)]
         review_steps = [('review', None, None)] if not mcr and self._batch_reviewer(cfg) and not request.get('task') else [('review', case, None) for case in case_ids]
-        eval_steps = [] if self.context.summary(key) or cfg.get('simulation') else [('eval', None, None)]
+        from .score_protocol import local_block
+        skip = self.context.summary(key) or cfg.get('simulation') or (not mcr and local_block(self.context.run_dir(key), cfg))
+        eval_steps = [] if skip else [('eval', None, None)]
         return steps + review_steps + eval_steps
 

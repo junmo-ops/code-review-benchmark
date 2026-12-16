@@ -1,5 +1,6 @@
 """Score saved answers without changing their frozen review inputs."""
 import hashlib
+from functools import lru_cache
 import os
 from pathlib import Path
 import shutil
@@ -15,8 +16,28 @@ from .contracts import decode, identifier
 from .history import is_history
 
 RUNTIME = 'history_rescore_v1'
-RESUME_FILES = {'evaluation-config.json', 'evaluation-scope.json',
-                'evaluation-resume.json', 'judge-requests.json'}
+
+
+@lru_cache(maxsize=128)
+def _saved_reason(store, digest, size):
+    from application.score_protocol import REQUIRED, progress_reason
+    with tempfile.TemporaryDirectory() as folder:
+        store.restore(dict(sha256=digest, size=size), Path(folder), only=REQUIRED)
+        return progress_reason(Path(folder))
+
+
+def saved_reason(store, snapshot):
+    from botocore.exceptions import BotoCoreError, ClientError
+    try:
+        return _saved_reason(store, snapshot['sha256'], snapshot['size'])
+    except (BotoCoreError, ClientError, KeyError, OSError, ValueError, RuntimeError):
+        return '暂时无法核对评分进度，请检查 COS 后刷新。'
+
+
+def require_progress(store, snapshot):
+    reason = saved_reason(store, snapshot)
+    if reason:
+        raise ValueError(reason)
 
 
 def resume_snapshot(row):
@@ -43,8 +64,7 @@ def resume(app, request):
     snapshot = resume_snapshot(row)
     if not snapshot:
         raise ValueError('仅能续评已有保存进度且执行失败的 AACR 原始评分批次')
-    if not RESUME_FILES.issubset(app.store.manifest(snapshot)):
-        raise ValueError('这次失败未留下完整的续评记录，无法接着评分')
+    require_progress(app.store, snapshot)
     job = app.queue.resume_rescore(key, row['aggregate_id'], snapshot)
     return dict(job_id=job['id'], key=key)
 

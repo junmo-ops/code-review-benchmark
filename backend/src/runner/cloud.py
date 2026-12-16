@@ -291,7 +291,7 @@ def _execute_run(args, run):
         if cfg.get('reviewer_id') == 'dsh_skill':
             raise IsolationError('DSH 冻结案例清单已变化，停止批次')
         raise ValueError('冻结数据集已变化')
-    suite=_resolve_frozen_suite(cfg, verify=args.stage not in ('status','next','export'))
+    suite = _resolve_frozen_suite(cfg, args.stage)
     adapter=get_reviewer(cfg.get('reviewer_id','lcr'))
     ensure_compatible(suite,adapter)
     if 'suite' not in cfg:
@@ -311,9 +311,10 @@ def _execute_run(args, run):
     _selected_stage(args, cfg, suite, items, snapshot, run)
 
 
-def _resolve_frozen_suite(cfg, verify):
+def _resolve_frozen_suite(cfg, stage):
     try:
-        return resolve_run_suite(cfg, verify=verify)
+        return resolve_run_suite(cfg, verify=stage not in ('status', 'next', 'export'),
+                                 review_only=stage in ('review', 'recover', 'check', 'preview'))
     except ValueError as error:
         if cfg.get('reviewer_id') == 'dsh_skill':
             raise IsolationError('DSH 冻结案例集或评分器无法核验，停止批次') from error

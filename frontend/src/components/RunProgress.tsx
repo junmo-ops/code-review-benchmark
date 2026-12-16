@@ -64,6 +64,8 @@ function BatchProgress({ run, jobs, onTab }: { run: Run; jobs: Job[]; onTab: (ta
       {run.retry_failed && <Alert showIcon type="warning" className="section-gap"
         message={run.retry_failed.count + ' 个失败案例可重试'}
         action={<Button type="link" onClick={() => onTab('cases')}>查看案例与答卷</Button>} />}
+      {run.resume_blocked_reason && <Alert showIcon type="warning" className="section-gap" message={run.resume_blocked_reason}
+        action={<Button type="link" onClick={() => onTab('score')}>前往评分</Button>} />}
       {run.can_resume_score && <Alert showIcon type="warning" className="section-gap" message="评分已中断，可从已保存的进度继续。"
         action={<Button type="link" onClick={() => onTab('score')}>查看评分进度</Button>} />}
     </div>
@@ -144,7 +146,9 @@ export function RunScoring({ run, pending, profile, onAction }: OperationProps) 
     {hasRounds && <Rounds run={run} />}
     <div className="run-panel-body run-content-gap">
       <Typography.Text type="secondary">{scoreSummary(run)}</Typography.Text>
-      <ScoreAttemptNotice status={run.score_attempt_status} />
+      {run.resume_blocked_reason
+        ? <Alert showIcon type="warning" message={run.resume_blocked_reason} />
+        : <ScoreAttemptNotice status={run.score_attempt_status} />}
       <ScoreMetrics run={run} />
       {executable && !run.metrics && <Empty description="等待发布测试结果" />}
       {run.can_resume_score && <div><Button type="primary" disabled={pending || actionBlocked(state, run, 'resume_score')}
@@ -158,5 +162,6 @@ export function RunScoring({ run, pending, profile, onAction }: OperationProps) 
 
 function scoreSummary(run: Run) {
   if (run.suite === 'ccrab') return run.repair_executed ? '修复已执行。' : '尚无修复执行记录。';
-  return '完整答卷 ' + run.completed + ' 份，已评分 ' + (run.scored_cases ?? '未记录') + ' / ' + run.total + '。';
+  const count = '完整答卷 ' + run.completed + ' 份，已评分 ' + (run.scored_cases ?? '未记录') + ' / ' + run.total + '。';
+  return run.score_protocol ? count + ' 判定协议：' + run.score_protocol : count;
 }

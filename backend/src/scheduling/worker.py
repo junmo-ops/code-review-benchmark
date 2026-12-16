@@ -80,9 +80,11 @@ def _tail(path):
 def _snapshot(store, run, log, app, payload, *, final=False):
     if retention.enabled(payload):
         trace = model_trace.select_log(_tail(model_trace.log_path(log)), True)
-        from .rescore import RESUME_FILES
-        ready = 'score_job' in payload and all((run / p).is_file() for p in RESUME_FILES)
-        return dict(retention=retention.FORMAT, resume_ready=ready, snapshot=retention.capture(store, run, payload, final=final),
+        from application.score_protocol import progress_reason
+        scoring = payload['stage'] == 'rescore'
+        reason = progress_reason(run) if scoring else None
+        return dict(retention=retention.FORMAT, resume_ready=scoring and not reason, resume_reason=reason,
+                    snapshot=retention.capture(store, run, payload, final=final),
                     log_tail=app.redact(model_trace.select_log(_tail(log), False))[-8000:],
                     trace_tail=app.redact(trace)[-16000:])
     # The task log exposed to users is always redacted; credentials live outside the run.
