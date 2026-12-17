@@ -259,6 +259,9 @@ def score(run):
     if os.environ.get('BENCH_SCORE_UPDATE') != '1':
         report(run, config, [item.safe_id for item in items])
     note = f"\n> 来源：`{origin['key']}`。本次使用原批次 {origin['included']}/{origin['total']} 份完整答卷。\n\n"
+    from application.inference import report_note
+    if os.environ.get('BENCH_SCORE_UPDATE') == '1' and report_note(config):
+        note += report_note(config) + '\n\n'
     original = target.read_text(encoding='utf-8')
     if not original.strip():
         raise ValueError('重新评分未生成有效报告，保留上次结果')
@@ -269,4 +272,5 @@ def score(run):
 
 
 if __name__ == '__main__':
-    score(Path(sys.argv[1]))
+    from application.cli_errors import run_stage
+    run_stage(score, Path(sys.argv[1]))

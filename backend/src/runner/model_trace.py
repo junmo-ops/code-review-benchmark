@@ -90,7 +90,7 @@ def _error_fields(status, headers, credentials, sample):
     error = payload.get('error')
     details = error if isinstance(error, dict) else {}
     messages = [text] if not payload else [payload.get('message'), details.get('message'), error]
-    result = _fields(headers, credentials)
+    result = {**_fields(headers, credentials), 'error_kind': 'http' if status >= 400 else 'stream'}
     for message in messages:
         if isinstance(message, str):
             result.update(_text_fields(message, credentials))
@@ -101,6 +101,9 @@ def _error_fields(status, headers, credentials, sample):
 
 def _emit(source, **values):
     entry = dict(timestamp=datetime.now(timezone.utc).isoformat(), source=source, **values)
+    for key in ('stage', 'generation'):
+        if value := _identifier(os.getenv('BENCH_LOG_' + key.upper())):
+            entry[key] = value
     line = _LOG_PREFIX + json.dumps(entry, ensure_ascii=False) + '\n'
     try:
         if path := os.getenv(LOG_ENV):
@@ -181,19 +184,36 @@ def _sample(preview, chunk, streaming):
         preview.extend(chunk[:_BODY_LIMIT - len(preview)])
 
 
+def _transport_error(request, error):
+    if _model_request(request) and not getattr(error, '_bench_logged', False):
+        _emit('model_transport', error_kind=type(error).__name__)
+        try:
+            error._bench_logged = True
+        except AttributeError:
+            pass
+
+
 def _install_httpx(httpx):
     sync_send, async_send = httpx.Client.send, httpx.AsyncClient.send
     sync_bytes, async_bytes = httpx.Response.iter_bytes, httpx.Response.aiter_bytes
 
     @wraps(sync_send)
     def send(client, request, **options):
-        response = sync_send(client, request, **options)
+        try:
+            response = sync_send(client, request, **options)
+        except httpx.TransportError as error:
+            _transport_error(request, error)
+            raise
         _observe_sent(response, httpx)
         return response
 
     @wraps(async_send)
     async def send_async(client, request, **options):
-        response = await async_send(client, request, **options)
+        try:
+            response = await async_send(client, request, **options)
+        except httpx.TransportError as error:
+            _transport_error(request, error)
+            raise
         _observe_sent(response, httpx)
         return response
 
@@ -209,6 +229,9 @@ def _install_httpx(httpx):
             for chunk in sync_bytes(response, *args, **kwargs):
                 _sample(preview, chunk, streaming)
                 yield chunk
+        except httpx.TransportError as error:
+            _transport_error(request, error)
+            raise
         finally:
             _observe_stream(response, request, preview)
 
@@ -223,6 +246,9 @@ def _install_httpx(httpx):
                 if capture:
                     _sample(preview, chunk, streaming)
                 yield chunk
+        except httpx.TransportError as error:
+            _transport_error(request, error)
+            raise
         finally:
             if capture:
                 _observe_stream(response, request, preview)
@@ -238,7 +264,11 @@ def _install_requests(requests):
 
     @wraps(original)
     def send(session, request, **options):
-        response = original(session, request, **options)
+        try:
+            response = original(session, request, **options)
+        except requests.RequestException as error:
+            _transport_error(request, error)
+            raise
         if _model_request(request):
             data = vars(response).get('_content')
             sample = data[:_BODY_LIMIT] if isinstance(data, bytes) else b''

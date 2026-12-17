@@ -1,0 +1,26 @@
+.scoring-log-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 7px 0;
+  color: var(--bench-secondary);
+  font: 13px/1.6 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  white-space: normal;
+}
+.scoring-log-track {
+  flex: 0 1 210px;
+  min-width: 88px;
+  height: 6px;
+  border-radius: 4px;
+  background: var(--bench-border);
+  overflow: hidden;
+}
+.scoring-log-track > span {
+  display: block;
+  height: 100%;
+  background: var(--bench-primary);
+  border-radius: inherit;
+}
+.scoring-log-line strong { color: var(--bench-primary); }

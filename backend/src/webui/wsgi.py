@@ -291,6 +291,8 @@ def create_app(dashboard=None, *, local_token=None, start_background=True):
         payload = request.get_json(silent=True)
         if not isinstance(payload, dict):
             raise ValueError('案例集操作参数无效')
+        if getattr(dashboard, 'cluster_mode', False):
+            return jsonify(dashboard.web_catalog.manage_dataset(payload))
         from .case_assets import manage_case_dataset
         return jsonify(manage_case_dataset(dashboard, payload))
     @app.post('/api/repositories/manage')
@@ -381,6 +383,11 @@ def create_app(dashboard=None, *, local_token=None, start_background=True):
         if getattr(dashboard, 'queue_mode', False):
             dashboard.sync()
         return jsonify(run=dashboard.queries.detail(request.args.get('key')))
+    @app.get('/api/run-copy')
+    def copy_run():
+        from .run_copy import draft
+        return jsonify(draft(dashboard, request.args.get('key')))
+
     @app.delete('/api/run')
     def delete_run():
         if not getattr(dashboard, 'cluster_mode', False):
@@ -396,6 +403,9 @@ def create_app(dashboard=None, *, local_token=None, start_background=True):
 
     @app.get('/api/log')
     def log():
+        if request.args.get('run') and getattr(dashboard, 'cluster_mode', False):
+            from scheduling.execution_logs import read_logs
+            return jsonify(read_logs(dashboard, request.args))
         return jsonify(dashboard.logs(request.args['job'], trace_only=request.args.get('view') == 'model-trace'))
     @app.get('/api/run-case')
     def run_case():

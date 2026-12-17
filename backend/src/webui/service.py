@@ -265,6 +265,7 @@ class Dashboard:
         total, completed = len(cases), sum(c['status'] == 'complete' for c in cases)
         score_status, scored_cases = self._score_status(key, cases, summary)
         from runner.evaluation import summary as execution_summary
+        from application.inference import describe as inference_description
         from application.score_protocol import protocol, protocol_label
         evaluation = execution_summary(self.run_dir(key), cfg, [c['id'].replace('/', '__') for c in cases])
         return dict(key=key, evaluation=evaluation, compatibility_warning=self.compatibility(key), name=key.split('/')[-1], suite='mcr' if mcr else cfg.get('suite', {}).get('id', 'aacr'),
@@ -279,6 +280,7 @@ class Dashboard:
                     created=cfg.get('created_at', datetime.datetime.fromtimestamp((self.run_dir(key)/'run-config.json').stat().st_mtime, datetime.timezone.utc).isoformat()),
                     status='simulation_complete' if cfg.get('simulation') and all(c['status']=='simulation_complete' for c in cases) else score_status,
                     completed=completed, total=total, scored_cases=scored_cases, cases=cases, metrics=summary, artifacts=reports,
+                    review_parameters=inference_description(cfg),
                     score_protocol=protocol_label(protocol(cfg, {})) if summary and not mcr else None,
                     score_locked_reason=self._score_lock_reason(key, cases, summary),
                     timeout_minutes=cfg.get('timeout_minutes', 10), concurrency=cfg.get('case_jobs', 1),
@@ -554,7 +556,8 @@ class Dashboard:
             f.seek(max(0, size-200000))
             data = f.read(200000)
         text = model_trace.select_log(data.decode('utf-8', 'replace'), trace_only)
-        return dict(text=self.redact(text), truncated=size>200000)
+        return dict(text=self.redact(text), truncated=size>200000,
+                    updated=datetime.datetime.fromtimestamp(path.stat().st_mtime, datetime.timezone.utc).isoformat())
 
     def shutdown(self):
         from .case_import import stop

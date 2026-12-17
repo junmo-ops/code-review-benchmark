@@ -1,6 +1,6 @@
 import { creationName } from '../creation';
 import { availableProfiles, canSubmit } from '../presentation';
-import type { Snapshot } from '../types';
+import type { Inference, Snapshot } from '../types';
 
 export interface Values {
   evaluation_mode: 'quality' | 'stability';
@@ -17,7 +17,7 @@ export interface Values {
   timeout_minutes: number;
   max_case_retries: number;
   max_tokens: number;
-  dsh_max_output_tokens?: number;
+  review_parameters?: Inference;
 }
 const identifier = (suite: string) => creationName(suite === 'swe_prbench_llm' ? 'swe' : suite);
 export const skillMode = (values: Values) => values.reviewer === 'dsh_skill' ? values.skill_mode : undefined;

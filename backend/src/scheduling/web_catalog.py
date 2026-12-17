@@ -177,6 +177,31 @@ class WebCatalog:
                 _write_private(self.app.configs / path.name, path.read_bytes())
         self.versions['models'] = row['revision']
 
+    def manage_dataset(self, payload):
+        from application.files import read, save
+
+        with self.lock, tempfile.TemporaryDirectory(dir=self.app.data) as temporary:
+            row = self.state.get('resources')
+            if row['revision'] != self.versions.get('resources'):
+                raise ValueError('共享资源已更新，请刷新后重试')
+            identifier = payload.get('id')
+            if not any(item['id'] == identifier for suite in self.app.catalog() for item in suite['datasets']):
+                raise ValueError('案例集不存在或已移除，请刷新列表')
+            # Change only the registry pointer. Active tasks retain their original files and bindings.
+            files = self.store.manifest(row['value']['snapshot'])
+            name = 'case-datasets/registry.json'
+            path = Path(temporary) / 'registry.json'
+            registry = {'datasets': []}
+            if name in files:
+                self.store.get(files[name], path)
+                registry = read(path)
+            message = _update_dataset(registry, identifier, payload)
+            save(path, registry)
+            files[name] = self.store.put(path)
+            snapshot = self.store.put_manifest(files)
+            self.state.put('resources', {'snapshot': snapshot}, row['revision'])
+            return dict(message=message)
+
     def delete_skill(self, version):
         from webui.skill_assets import IDENTIFIER
 
@@ -214,6 +239,28 @@ class WebCatalog:
                 self.state.put('models', {'snapshot': record}, row['revision'])
             self._sync_models()
             return result
+
+
+def _update_dataset(registry, identifier, payload):
+    action = payload.get('action')
+    if identifier.startswith('uploads/'):
+        row = next((item for item in registry['datasets'] if item['id'] == identifier), None)
+        if not row or row.get('archived'):
+            raise ValueError('案例集已移除，请刷新列表')
+        if action == 'rename':
+            name = payload.get('name')
+            if not isinstance(name, str) or not 1 <= len(name.strip()) <= 100:
+                raise ValueError('案例集名称须为 1–100 个字符')
+            row['name'] = name.strip()
+            return '案例集名称已更新。'
+        if action != 'delete':
+            raise ValueError('不支持的案例集操作')
+        row['archived'] = True
+    elif action == 'delete':
+        registry.setdefault('hidden_builtins', []).append(identifier)
+    else:
+        raise ValueError('内置案例集仅支持从目录移除')
+    return '已从当前集群目录移除案例集，历史批次及关联文件已保留。'
 
 
 def publish_bundles(proxy):

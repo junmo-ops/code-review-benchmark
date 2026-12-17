@@ -53,7 +53,16 @@ export interface Artifact {
   size: number;
   report?: boolean;
 }
+export interface Inference {
+  temperature?: number;
+  top_p?: number;
+  top_k?: number;
+  max_tokens?: number;
+  enable_thinking?: boolean;
+  reasoning_effort?: 'low' | 'high' | 'max';
+}
 export interface Run {
+  review_parameters?: Inference;
   distributed?: boolean;
   cluster_status?: string;
   history_source?: string;

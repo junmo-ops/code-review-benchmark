@@ -45,11 +45,6 @@
   line-height: 1.4;
   letter-spacing: 0.25px;
 }
-.wb-hero p {
-  margin: 5px 0 0;
-  color: var(--bench-secondary);
-  font-size: 13px;
-}
 .wb-illustration {
   position: absolute;
   right: 35px;
@@ -135,7 +130,6 @@
   border-radius: 50%;
   border: 2px solid #e9f2ff;
 }
-.wb-date,
 .wb-filters,
 .wb-filters label,
 .wb-panel-head,
@@ -145,16 +139,6 @@
   align-items: center;
   gap: 12px;
 }
-.wb-date {
-  min-height: 54px;
-  padding: 8px 24px;
-  border-radius: 0;
-  border-top: none;
-}
-.wb-date > .ant-picker {
-  width: 276px;
-}
-.wb-date strong,
 .wb-filters label {
   font-size: 13px;
   font-weight: 500;

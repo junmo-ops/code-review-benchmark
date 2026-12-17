@@ -3,6 +3,7 @@ import hashlib
 import json
 import math
 from .files import read
+from .inference import describe
 from .score_protocol import protocol, protocol_label
 from runner.review_timing import with_review_duration
 from webui.review_sources import open_sources
@@ -45,7 +46,7 @@ def _conditions(files, cfg, cases):
     if scope is None and any(case.get('scored') is True for case in cases) and all(
             isinstance(case.get('scored'), bool) for case in cases):
         scope = [case['id'] for case in cases if case['scored']]
-    return dict(dataset=dataset_hash,
+    return dict(dataset=dataset_hash, inference=_digest(describe(cfg)),
                 scope=_digest(sorted(scope)) if scope is not None else None,
                 judge=_digest([cfg.get('judge_model'), cfg.get('judge_endpoint_sha256'), cfg.get('evaluator'), cfg.get('judge_parameters')]),
                 execution=_digest({name: cfg.get(name) for name in (
@@ -69,7 +70,7 @@ def build(context, keys):
             scoring = score_cfg or cfg
             decision = protocol(scoring, files.json('evaluation-config.json')) if detail['suite'] == 'aacr' else None
             conditions.append(dict(_conditions(files, cfg, detail['cases']), decision=decision))
-            detail = dict(detail, score_protocol=protocol_label(decision))
+            detail = dict(detail, review_parameters=describe(cfg), score_protocol=protocol_label(decision))
             evaluation = detail.get('evaluation') or {}
             usage = (_evaluation_usage(evaluation) if cfg.get('evaluation_protocol')
                      else _usage(files, detail['cases']))
@@ -81,7 +82,7 @@ def build(context, keys):
 def _warnings(rows, conditions):
     warnings = ['仅核对已冻结的配置记录；记录缺失的历史批次不能据此确认同等测评条件。']
     for field, label in [('dataset', '案例集内容'), ('scope', '纳入评分的案例范围'),
-                         ('judge', '裁判或评分配置'), ('execution', '工具版本、Skill 或执行预算')]:
+                         ('inference', '检视推理参数或记录情况'), ('judge', '裁判或评分配置'), ('execution', '工具版本、Skill 或执行预算')]:
         values = [condition[field] for condition in conditions]
         if None in values:
             warnings.append(label + '有缺失记录，无法确认一致。')

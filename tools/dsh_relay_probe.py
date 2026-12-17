@@ -123,7 +123,8 @@ def run(scenario, read_timeout):
     threading.Thread(target=upstream.serve_forever, daemon=True).start()
     work = Path(tempfile.mkdtemp(prefix='relay-probe-'))
     evidence = work / 'requests.json'
-    server = gateway.Relay(('127.0.0.1', 0), gateway.Handler)
+    server = ThreadingHTTPServer(('127.0.0.1', 0), gateway.Handler)
+    server.parameters = {}
     server.endpoint = f'http://127.0.0.1:{upstream.server_port}/v1'
     server.token, server.model = 'token', 'bench-model'
     server.deadline, server.evidence, server.records = time.monotonic() + 60, evidence, []

@@ -59,7 +59,7 @@ def _member_configs(skill, work):
     return [dict(member) for member in skill]
 
 
-def overlay(model, skill=None, work=None, max_output_tokens=8192, evaluation_mode=None):
+def overlay(model, skill=None, work=None, max_output_tokens=runtime.OUTPUT_LIMIT, evaluation_mode=None):
     source = runtime.MODULES / '@deepseek-ai/dsh-base/cordis.patch.yml'
     bundle = yaml.load(source.read_text(encoding='utf-8'), Loader=BundleLoader)
     rows = bundle[0]['insert']

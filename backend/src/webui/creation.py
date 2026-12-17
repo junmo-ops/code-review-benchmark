@@ -5,7 +5,6 @@ import platform
 LIMIT_ERRORS = {
     'timeout_minutes': '超时或输出上限不在允许范围内',
     'max_tokens': '超时或输出上限不在允许范围内',
-    'dsh_max_output_tokens': 'DSH 单次输出上限必须为 1–65536 的整数',
     'case_jobs': '案例并发必须为 1–16 的整数',
     'max_case_retries': '失败案例自动重试次数必须为 0–2',
 }
@@ -99,7 +98,8 @@ def _limits(request, suite, reviewer):
 
 def _dsh_limits(request, reviewer):
     if reviewer == 'dsh_skill':
-        return dict(dsh_max_output_tokens=_integer(request, 'dsh_max_output_tokens', 8192, 1, 65536))
+        from reviewers.dsh_skill.runtime import OUTPUT_LIMIT
+        return dict(dsh_max_output_tokens=OUTPUT_LIMIT)
     if request.get('dsh_max_output_tokens') is not None:
         raise ValueError('DSH 单次输出上限仅适用于 DSH + Skill')
     return {}
@@ -127,6 +127,9 @@ def prepare(dashboard, request, profile):
     evaluation = freeze(request.get('evaluation_mode'), suite)
     spec = dict(**evaluation, suite=suite, dataset=request['dataset'], reviewer=reviewer, evaluator=evaluator,
                 **_limits(request, suite, reviewer))
+    from application.inference import validate
+    spec['review_parameters'] = validate(request.get('review_parameters', {}), reviewer,
+                                         (role_config or dashboard.environment(profile)).get('LCR_LLM_MODEL', ''))
     if evaluation['evaluation_mode'] == 'stability':
         spec['max_case_retries'] = 0
     if reviewer == 'dsh_skill':

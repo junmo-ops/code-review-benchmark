@@ -167,7 +167,16 @@ def _valid_suite(config, suite, frozen, review_only):
     current = suite.identity()
     if compatible_frozen_identity(frozen, current, suite.id):
         return True
-    if suite.id != 'aacr' or (not review_only and config.get('evaluator', {}).get('id') != 'martian'):
+    if suite.id != 'aacr':
+        return False
+    from application.retry_compat import prior_transport
+    previous = prior_transport(current['files'])
+    if not previous:
+        return False
+    current = dict(current, files=previous)
+    if compatible_frozen_identity(frozen, current, suite.id):
+        return True
+    if not review_only and config.get('evaluator', {}).get('id') != 'martian':
         return False
     return isinstance(frozen, dict) and compatible_frozen_identity(frozen, _legacy_aacr_identity(current, frozen), suite.id)
 

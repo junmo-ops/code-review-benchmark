@@ -96,6 +96,8 @@ PowerShell 使用 `$env:NPM_CONFIG_REGISTRY = '源地址'` 后执行 `npm run se
 npm run dev
 ```
 
+本机工作台默认使用单实例和本地存储，无需 MySQL、COS 或单独启动 Worker。项目根目录存在 `cluster.local.json` 时按该文件连接集群，配置错误会停止启动。行内部署继续使用 `deployment/cluster.json`。
+
 同时启动 Python API 和 Vite，浏览器打开 `http://127.0.0.1:5173`。前端修改自动更新；后端修改后重启。可用 `BENCH_API_PORT`、`BENCH_FRONTEND_PORT` 修改默认端口，启动器自动同步代理地址。Ctrl+C 停止本次前后端及 API 所管理的任务。
 
 使用编译后的页面：

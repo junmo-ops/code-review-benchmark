@@ -1,8 +1,16 @@
 # dev / st 共用代码和 COS 桶
 
-部署平台通过 `BENCH_CLUSTER_SCOPE` 选择 MySQL 批次和调度使用的 scope，同一环境的 Web 和 Worker 必须使用相同值。根据历史批次实际使用的 scope 设置该变量。
+多实例部署仅通过必填环境变量 `BENCH_CLUSTER_SCOPE` 选择 MySQL 批次和调度使用的 scope，同一环境的 Web 和 Worker 必须使用相同值。根据历史批次实际使用的 scope 设置该变量。
 
-`BENCH_COS_PREFIX` 和 `BENCH_COS_RUN_PREFIX` 分别覆盖 `deployment/cluster.json` 中的资源前缀和运行数据前缀。省略环境变量时使用文件中的值。显式设置空值或包含空路径段、`.`、`..` 时会报错。已有环境应沿用原来的桶和前缀。
+部署使用 COS 时，资源前缀和运行数据前缀仅从 `BENCH_COS_PREFIX` 和 `BENCH_COS_RUN_PREFIX` 读取。旧部署文件中的前缀会被忽略。任一变量缺失、为空或包含空路径段、`.`、`..` 时停止启动。本机单实例无需配置，本机联调继续读取 `cluster.local.json`。
+
+升级前先核对原环境的实际路径，在所有 Web 和 Worker 上配置后再发布。若 ST 仍使用原有路径，可按下例配置。系统自动在运行前缀后追加 `/cluster/st/`，请勿重复填写。
+
+```text
+BENCH_CLUSTER_SCOPE=st
+BENCH_COS_PREFIX=code-review-benchmark/case-archives
+BENCH_COS_RUN_PREFIX=code-review-benchmark/run-data
+```
 
 在 dev 部署平台配置：
 

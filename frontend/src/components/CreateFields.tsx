@@ -79,14 +79,8 @@ export function Advanced({ suite, reviewer }: { suite: string; reviewer: string 
                 </Form.Item>
               )}
               {suite === 'mcr' && (
-                <Form.Item name="max_tokens" label="直接模型输出上限">
+                <Form.Item name="max_tokens" label="MCR 默认输出上限（含裁判）">
                   <InputNumber min={1} max={131072} className="full-width" />
-                </Form.Item>
-              )}
-              {reviewer === 'dsh_skill' && (
-                <Form.Item name="dsh_max_output_tokens" label="DSH 单次输出上限（tokens）"
-                  initialValue={8192} preserve={false} rules={[{ required: true }]}>
-                  <InputNumber min={1} max={65536} precision={0} step={1024} className="full-width" />
                 </Form.Item>
               )}
             </>

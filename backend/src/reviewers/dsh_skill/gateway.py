@@ -1,14 +1,14 @@
 """One frozen model endpoint; bounded transient retries with no redirects.
 
 The upstream platform gateway (LAILGW) intermittently fails healthy cases with
-rate limits (425/429/432), server errors (any 5xx, including the 585/504
+rate limits (425/429/432/433), server errors (any 5xx, including the 585/504
 observed on this deployment) and truncated SSE streams. DSH itself is frozen
 with ``retryPolicy maxRetries=0`` (ADR 0001), so each such hiccup used to kill
 the whole case. The relay now retries only failures that produced no usable
 completion — including a completed SSE turn with no text and no tool call, and
 a stream that keeps sending bytes (keepalive comments or an unterminated event)
 without one usable event — inside the whole-case deadline, and records every
-attempt in the request evidence for audit. Client errors (4xx) are never retried, except the
+attempt in the request evidence for audit. Other client errors are not retried, except the
 gateway's 485 wrapper for a model replica that rejects tool calls because it
 was started without ``--enable-auto-tool-choice``; the same payload succeeds on
 healthy replicas, so that one is a server routing failure. Bounded-response
@@ -26,10 +26,11 @@ import time
 from urllib.parse import urlsplit
 import httpx
 
+from application.model_retry import RATE_LIMIT_DELAYS, RATE_LIMIT_STATUSES, notice, retry_after_seconds, throttle_delay
 from runner.storage import save
 from .wire import response_observations
+from .runtime import REQUEST_TIMEOUT_SECONDS
 
-RATE_LIMIT_STATUSES = frozenset({425, 429, 432})
 TRANSIENT_STATUSES = frozenset({408, 500, 502, 503, 504, 520, 522, 524})
 
 # LAILAS1485 is the platform gateway's wrapper for an upstream 400. One known
@@ -58,15 +59,17 @@ class RetryPlan:
 
     ``max_attempts`` total transmissions per relayed request; failed attempts
     wait exponentially with jitter (rate-limit statuses prefer ``Retry-After``
-    or ``rate_limit_wait_ms``) but never past the case deadline.
+    or a shared schedule) but never past the case deadline.
     """
 
-    def __init__(self, max_attempts=3, base_delay_ms=1000, max_delay_ms=16000,
-                 rate_limit_wait_ms=30000, jitter_ratio=0.15):
-        self.max_attempts = max(1, int(max_attempts))
+    def __init__(self, max_attempts=None, base_delay_ms=1000, max_delay_ms=16000,
+                 rate_limit_wait_ms=None, jitter_ratio=0.15):
+        self.max_attempts = 3 if max_attempts is None else max(1, int(max_attempts))
+        self.rate_attempts = len(RATE_LIMIT_DELAYS) + 1 if max_attempts is None else min(
+            self.max_attempts, len(RATE_LIMIT_DELAYS) + 1)
         self.base_delay_ms = max(0, float(base_delay_ms))
         self.max_delay_ms = max(0, float(max_delay_ms))
-        self.rate_limit_wait_ms = max(0, float(rate_limit_wait_ms))
+        self.rate_limit_wait_ms = None if rate_limit_wait_ms is None else max(0, float(rate_limit_wait_ms))
         self.jitter_ratio = max(0.0, float(jitter_ratio))
 
 
@@ -162,6 +165,8 @@ def _transient_observed(status, content_type, body):
         return 'server', observed
     if status == 408 or status in TRANSIENT_STATUSES or status >= 500:
         return 'server', observed
+    if status >= 400:
+        return None, observed
     if (content_type.lower().startswith('text/event-stream')
             and not observed['done_marker'] and observed['finish_reason'] is None):
         # Mirrors DSH's 'Stream ended without finish_reason': the upstream
@@ -179,15 +184,6 @@ def _transient_observed(status, content_type, body):
         # aacr-20261113064218441 batch (wavetermdev@61b0fb4 compaction call).
         return 'empty_completion', observed
     return None, observed
-
-
-def _retry_after_seconds(value):
-    if value is None:
-        return None
-    try:
-        return float(str(value).strip())
-    except (TypeError, ValueError):
-        return None
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -227,12 +223,15 @@ class Handler(BaseHTTPRequestHandler):
         payload = json.loads(self.rfile.read(size))
         if not isinstance(payload, dict) or payload.get('model') != self.server.model:
             raise ValueError('模型通道不能切换模型')
+        from application.inference import apply
+        apply(payload, self.server.parameters)
         self.server.inputs.append(json.loads(self.server.redact(json.dumps(payload, ensure_ascii=False))))
         save(self.server.input_evidence, self.server.inputs)
+        self.deadline = min(self.server.deadline, self.request_started + REQUEST_TIMEOUT_SECONDS)
         plan = self.server.retry
         record['transmissions'] = []
-        for number in range(1, plan.max_attempts + 1):
-            remaining = self.server.deadline - time.monotonic()
+        for number in range(1, max(plan.max_attempts, plan.rate_attempts) + 1):
+            remaining = self.deadline - time.monotonic()
             record['budget_remaining_seconds'] = round(max(0, remaining), 3)
             if remaining <= 0:
                 raise CaseDeadlineError('DSH 整例检视时限已到')
@@ -243,23 +242,41 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 status, content_type, body, retry_after = self._transmit(payload, remaining, transmission)
             except (httpx.TransportError, OSError, ValueError) as error:
-                transmission.update(status='failed', error_kind=_error_kind(error, self.server.deadline))
+                transmission.update(status='failed', error_kind=_error_kind(error, self.deadline))
                 save(self.server.evidence, self.server.records)
                 if (isinstance(error, (httpx.TransportError, OSError, StalledStreamError))
                         and number < plan.max_attempts):
-                    self._pause(plan, number, 'transport', None, record)
+                    self._pause(plan, number)
                     continue
                 raise
             reason, observed = _transient_observed(status, content_type, body)
             transmission.update(status='failed' if reason else 'responded', kind=reason,
                                 http_status=status, usage=observed.pop('usage'), wire_response=observed)
             save(self.server.evidence, self.server.records)
-            if reason is None or number == plan.max_attempts:
-                record.update(status='responded', http_status=status,
-                              usage=transmission['usage'], wire_response=observed)
-                self._relay(status, content_type, body)
-                return
-            self._pause(plan, number, reason, retry_after, record)
+            if self._retry_response(plan, reason, number, retry_after, transmission):
+                continue
+            record.update(status='responded', http_status=status,
+                          usage=transmission['usage'], wire_response=observed)
+            self._relay(status, content_type, body)
+            return
+
+    def _retry_response(self, plan, reason, number, retry_after, transmission):
+        if reason != 'rate_limit':
+            if reason is None or number >= plan.max_attempts:
+                return False
+            self._pause(plan, number)
+            return True
+        fallback = None if plan.rate_limit_wait_ms is None else plan.rate_limit_wait_ms / 1000
+        delay = throttle_delay(number, retry_after, self.deadline - time.monotonic() - 0.25,
+                               limit=plan.rate_attempts, fallback=fallback)
+        message = notice('DSH 检视', transmission['http_status'], number, delay, plan.rate_attempts - 1)
+        print(message, flush=True)
+        transmission.update(retry_delay_seconds=delay, retry_reason=message)
+        save(self.server.evidence, self.server.records)
+        if delay is None:
+            return False
+        time.sleep(delay)
+        return True
 
     def _transmit(self, payload, remaining, record):
         # The read timeout bounds both the first body byte and any pause
@@ -274,19 +291,16 @@ class Handler(BaseHTTPRequestHandler):
                 record.update(status='receiving', http_status=reply.status_code, response_bytes=0,
                               headers_seconds=round(time.monotonic() - self.request_started, 3))
                 save(self.server.evidence, self.server.records)
-                body = _bounded_response(reply, self.server.deadline, record,
+                body = _bounded_response(reply, self.deadline, record,
                                          self.request_started, read_timeout)
                 return (reply.status_code, reply.headers.get('Content-Type', 'application/json'),
-                        body, _retry_after_seconds(reply.headers.get('Retry-After')))
+                        body, retry_after_seconds(reply.headers.get('Retry-After')))
 
-    def _pause(self, plan, number, kind, retry_after, record):
-        if kind == 'rate_limit':
-            delay_ms = plan.rate_limit_wait_ms if retry_after is None else retry_after * 1000
-        else:
-            delay_ms = min(plan.base_delay_ms * (2 ** (number - 1)), plan.max_delay_ms)
+    def _pause(self, plan, number):
+        delay_ms = min(plan.base_delay_ms * (2 ** (number - 1)), plan.max_delay_ms)
         if plan.jitter_ratio:
             delay_ms *= max(0.0, 1.0 + random.uniform(-plan.jitter_ratio, plan.jitter_ratio))
-        remaining_ms = (self.server.deadline - time.monotonic()) * 1000
+        remaining_ms = (self.deadline - time.monotonic()) * 1000
         delay_ms = min(delay_ms, max(0.0, remaining_ms - 250))
         if delay_ms <= 0:
             raise CaseDeadlineError('DSH 整例检视时限已到')
@@ -349,11 +363,13 @@ def _bounded_response(reply, deadline, record, started, progress_timeout_s):
 
 @contextmanager
 def serve(socket, endpoint, token, model, deadline, evidence, redact=lambda text: text, retry=None,
-          read_timeout_s=READ_TIMEOUT_S):
+          read_timeout_s=READ_TIMEOUT_S, parameters=None):
     parsed = urlsplit(endpoint)
     if parsed.scheme not in {'http', 'https'} or not parsed.hostname or parsed.username is not None or parsed.query or parsed.fragment:
         raise ValueError('DSH 模型接口地址无效')
     with Relay(str(socket), Handler) as server:
+        from application.inference import validate
+        server.parameters = validate(parameters or {}, 'dsh_skill', model)
         server.endpoint, server.token, server.model = endpoint.rstrip('/'), token, model
         server.deadline, server.evidence, server.records = deadline, evidence, []
         server.retry = retry if retry is not None else RetryPlan()

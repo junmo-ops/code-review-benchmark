@@ -1,5 +1,6 @@
 """One task per subprocess. Reviewer module globals never cross case boundaries."""
 import argparse
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -12,9 +13,20 @@ from .config import CLUSTER_CREDENTIALS
 from . import retention
 
 
+def _event(message):
+    stamp = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+    print(f'[{stamp}] {message}', flush=True)
+
+
 def command(run, stage, extra=(), timeout=900):
-    _run([sys.executable, '-m', 'runner.cloud', stage, '--run-id', run.name,
+    label = {'review': '代码检视', 'recover': '答卷恢复', 'eval': '评分', 'report': '报告生成', 'export': '归档'}.get(stage, stage)
+    _event('开始' + label)
+    # Use the same scoring CLI as the local workbench. Review retains its
+    # existing isolation, interruption and redaction handling in runner.cloud.
+    entry = [str(PROJECT_ROOT / 'backend/src/cloud.py')] if stage in ('eval', 'report') else ['-m', 'runner.cloud']
+    _run([sys.executable, *entry, stage, '--run-id', run.name,
           '--runs-root', str(run.parent), *extra], _command_environment(), timeout)
+    _event(label + '完成')
 
 
 def _run(args, env, timeout):
@@ -28,7 +40,8 @@ def _run(args, env, timeout):
         if process.poll() is None:
             terminate(process)
     if code:
-        raise subprocess.CalledProcessError(code, args)
+        from application.cli_errors import exit_child
+        exit_child(code)
 
 
 def _command_environment():
@@ -72,7 +85,7 @@ def prepare_case(payload, data, run):
         return item
     path = run / 'repository-sources.json'
     references = read(path)['repositories'] if path.exists() else sources(items)
-    prepare_cases(data, [item], references, lambda _stage, message, *_args: print(message, flush=True))
+    prepare_cases(data, [item], references, lambda _stage, message, *_args: _event(message))
     if cfg['suite']['id'] == 'aacr':
         from webui.review_patch import save_preview
         if save_preview(run, data / 'repos', item) is None:
@@ -154,6 +167,7 @@ def main():
         os.environ['BENCH_RETAINED_STAGE'] = payload['stage']
     else:
         os.environ.pop('BENCH_RETAINED_STAGE', None)
+    _event('开始执行任务')
     if payload['stage'] == 'prepare':
         initialize(payload, data, run)
     elif payload['stage'] == 'case':

@@ -6,6 +6,7 @@ import { suiteName } from '../presentation';
 import { ErrorAlert } from './Common';
 import { metricNames, metricValue, scheme, evaluatorName } from '../features/workbench/data';
 import type { Batch, Metric } from '../features/workbench/data';
+import { inferenceText } from './InferenceFields';
 import type { Run } from '../types';
 
 interface Item {
@@ -75,6 +76,7 @@ function Conditions({ items }: { items: Item[] }) {
           value: ({ run }) => suiteName(state, run.suite) + ' / ' + evaluatorName(asBatch(run)),
         },
         { label: '裁判', value: ({ run }) => run.judge_model || '未记录' },
+        { label: '检视推理参数', value: ({ run }) => inferenceText(run.review_parameters) || '未记录' },
         { label: 'AACR 原始判定协议', value: ({ run }) => run.score_protocol || '—' },
         { label: '已评分 / 计划', value: ({ run }) => scoreCount(run) + ' / ' + run.total },
       ]}

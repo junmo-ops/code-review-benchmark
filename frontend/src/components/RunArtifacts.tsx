@@ -16,7 +16,8 @@ export function Logs({ jobs, initial }: { jobs: Job[]; initial?: string }) {
   const job = jobs.find((j) => j.id === choice) ?? jobs[0];
   return (
     <ExecutionLog
-      jobId={job?.id}
+      key={job?.id}
+      job={job}
       description={job && [job.message, job.step].filter(Boolean).join(' · ')}
       selector={
         <Select

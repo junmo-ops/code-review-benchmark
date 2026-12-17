@@ -1,7 +1,7 @@
 """Explicit database provisioning and read-only status; not a dashboard replacement."""
 import argparse
 import json
-from .config import cluster_options, load_local_cluster
+from .config import _local_process, cluster_options, load_local_cluster
 from .database import Database
 from .queue import CaseQueue
 
@@ -11,7 +11,7 @@ def main():
 
     parser = argparse.ArgumentParser(description='多实例调度管理（建表与故障排查；日常配置由 Web 启动自动同步）')
     parser.add_argument('--config', help='兼容旧版数据库 JSON 文件；使用此项时须指定 --scope')
-    parser.add_argument('--scope', help='覆盖配置中的 scope')
+    parser.add_argument('--scope', help='核对当前环境的 scope；本机旧版 --config 模式须显式指定')
     commands = parser.add_subparsers(dest='command', required=True)
     commands.add_parser('initialize', help='显式创建调度表，需要建表权限')
     settings = commands.add_parser('configure')
@@ -74,13 +74,17 @@ def _audit_storage(args):
 
 
 def _queue(args):
-    if args.config is None:
-        load_local_cluster()
-    elif args.scope is None:
+    if args.config is not None and args.scope is None:
         raise ValueError('使用 --config 时须指定 --scope')
-    scope = args.scope if args.scope is not None else cluster_options().get('scope')
-    if scope is None:
-        raise ValueError('请在集群配置中设置 scope，或传入 --scope')
+    if args.config is not None and _local_process():
+        scope = args.scope
+    else:
+        load_local_cluster()
+        scope = cluster_options().get('scope')
+        if not scope:
+            raise ValueError('请配置多实例环境的 BENCH_CLUSTER_SCOPE 或本机 cluster.local.json')
+        if args.scope is not None and args.scope != scope:
+            raise ValueError('--scope 与当前集群不一致，请检查 BENCH_CLUSTER_SCOPE 或本机 cluster.local.json')
     return CaseQueue(Database.from_config(args.config), scope)
 
 

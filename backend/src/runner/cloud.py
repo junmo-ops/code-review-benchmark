@@ -202,6 +202,8 @@ def init_run(args, run):
         reviewer.company.freeze(remote, cfg)
     if reviewer_id=='cline_skill':
         cfg.update(process_timeout_policy='whole_case_timeout_plus_20_seconds',repository_mode='head_snapshot_plus_merge_base_diff',pilot_only=True)
+    from application.inference import freeze as freeze_inference
+    freeze_inference(args, cfg)
     if reviewer_id in {'dsh_skill', 'ocr'}:
         reviewer.freeze(args, cfg, run)
     (run/'dataset.jsonl').write_bytes(dataset.read_bytes())
@@ -227,7 +229,8 @@ def _arguments():
     p.add_argument('--reviewer',help='仅 init 指定，默认 lcr')
     p.add_argument('--skill-mode', choices=['baseline', 'skill'], help='仅 DSH init 指定')
     p.add_argument('--dsh-runtime-mode', choices=['sandbox', 'pod'], help='队列冻结的部署运行模式，仅 DSH init 指定')
-    p.add_argument('--dsh-max-output-tokens', type=int, help='仅 DSH init 指定，单次输出上限 1–65536，默认8192')
+    p.add_argument('--review-parameters')
+    p.add_argument('--dsh-max-output-tokens', type=int, help=argparse.SUPPRESS)
     p.add_argument('--skill-version', action='append', help='不可变 Skill 内容版本；可重复指定以组成 Skill 组合，仅 DSH init 指定')
     p.add_argument('--skill-identity-sha256', help='队列冻结的单一成员完整 Skill 身份摘要，仅 DSH init 指定（兼容旧形态）')
     p.add_argument('--skill-combination-sha256', help='队列冻结的 Skill 组合摘要（成员身份摘要的无序集合摘要），仅 DSH init 指定')
@@ -247,7 +250,7 @@ def _arguments():
 def _validate_arguments(p, args):
     frozen = (args.evaluation_mode, args.suite, args.reviewer, args.evaluator, args.skill_mode, args.skill_version,
               args.skill_identity_sha256, args.skill_combination_sha256,
-              args.dsh_runtime_mode, args.dsh_max_output_tokens)
+              args.dsh_runtime_mode, args.dsh_max_output_tokens, args.review_parameters)
     if args.stage != 'init' and any(value is not None for value in frozen):
         p.error('案例集和检视工具已冻结；调整时请新建批次')
     if args.stage!='init' and args.timeout_minutes is not None:
@@ -415,7 +418,8 @@ def _already_complete(args, selected, snapshot, run):
 
 
 def _check_tool_identity(cfg):
-    if tool_identity() == cfg['tool_hashes']:
+    from application.inference_compat import matches_tool
+    if matches_tool(cfg, tool_identity()):
         return
     if cfg.get('reviewer_id') == 'dsh_skill':
         raise IsolationError('DSH 冻结依赖已变化，停止批次')

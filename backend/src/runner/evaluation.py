@@ -160,6 +160,8 @@ def report(run, cfg, case_ids):
         options = json.dumps(cfg['ocr_options'], ensure_ascii=False, sort_keys=True)
         mode = '流式' if cfg['ocr_stream'] else '非流式'
         lines[2:2] = [f'被测工具：OpenCodeReview v{version}，{mode}。执行参数：`{options}`。', '']
+    from application.inference import report_note
+    lines.append(report_note(cfg))
     target = run / 'report.zh-CN.md'
     if target.exists():
         content = target.read_text(encoding='utf-8').split('\n<!-- evaluation-summary -->')[0]

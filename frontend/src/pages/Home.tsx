@@ -1,8 +1,6 @@
 import { useMemo, useState } from 'react';
-import dayjs from 'dayjs';
-import 'dayjs/locale/zh-cn';
 import { Link } from 'react-router-dom';
-import { App, Button, DatePicker, Descriptions, Empty, Modal, Segmented, Select, Spin } from 'antd';
+import { App, Button, Descriptions, Empty, Modal, Segmented, Select, Spin } from 'antd';
 import {
   AppstoreOutlined,
   CheckOutlined,
@@ -35,28 +33,10 @@ import {
 import type { Batch, Metric } from '../features/workbench/data';
 import '../features/workbench/workbench.css';
 
-function day(date: Date) {
-  return [
-    date.getFullYear(),
-    String(date.getMonth() + 1).padStart(2, '0'),
-    String(date.getDate()).padStart(2, '0'),
-  ].join('-');
-}
-function lastWeek() {
-  const end = new Date(),
-    start = new Date(end);
-  start.setDate(start.getDate() - 6);
-  return { from: day(start), to: day(end) };
-}
-function ScopeHeader({ range }: { range: ReturnType<typeof lastWeek> }) {
+function OverviewHeader() {
   return (
     <header className="wb-hero">
-      <div>
-        <h1>测评总览</h1>
-        <p>
-          {range.from.replaceAll('-', '.')} — {range.to.replaceAll('-', '.')} · 按批次创建日期统计
-        </p>
-      </div>
+      <h1>测评总览</h1>
       <div className="wb-illustration" aria-hidden="true">
         <i />
         <div>
@@ -71,50 +51,6 @@ function ScopeHeader({ range }: { range: ReturnType<typeof lastWeek> }) {
         <CheckOutlined />
       </div>
     </header>
-  );
-}
-function DateScope({
-  range,
-  apply,
-}: {
-  range: ReturnType<typeof lastWeek>;
-  apply: (v: ReturnType<typeof lastWeek>) => void;
-}) {
-  const [draft, setDraft] = useState(range);
-  return (
-    <form
-      className="wb-date wb-panel"
-      onSubmit={(e) => {
-        e.preventDefault();
-        apply(draft);
-      }}
-    >
-      <strong>统计范围</strong>
-      <DatePicker.RangePicker
-        aria-label="统计范围"
-        format="YYYY/MM/DD"
-        allowClear={false}
-        value={[dayjs(draft.from).locale('zh-cn'), dayjs(draft.to).locale('zh-cn')]}
-        placeholder={['开始日期', '结束日期']}
-        onChange={(dates) => {
-          if (dates?.[0] && dates[1])
-            setDraft({ from: dates[0].format('YYYY-MM-DD'), to: dates[1].format('YYYY-MM-DD') });
-        }}
-      />
-      <Button htmlType="submit" type="primary">
-        查询
-      </Button>
-      <Button
-        type="link"
-        onClick={() => {
-          const r = lastWeek();
-          setDraft(r);
-          apply(r);
-        }}
-      >
-        重置
-      </Button>
-    </form>
   );
 }
 function Counts({ rows, ready }: { rows: Batch[]; ready: boolean }) {
@@ -168,7 +104,7 @@ function Chart({
     return (
       <Empty
         image={Empty.PRESENTED_IMAGE_SIMPLE}
-        description="当前日期内没有两份可核对案例范围、评分方法和裁判的批次成绩。"
+        description="暂无案例范围、评分方法和裁判一致的可对比批次。"
       />
     );
   return (
@@ -343,14 +279,14 @@ function Inbox({ rows }: { rows: Batch[] }) {
         {!todo.length && (
           <Empty
             image={Empty.PRESENTED_IMAGE_SIMPLE}
-            description="当前范围内没有可重试或续评的批次。"
+            description="暂无可重试或续评的批次。"
           />
         )}
       </div>
     </article>
   );
 }
-function RecentRuns({ rows }: { rows: Batch[] }) {
+function BatchList({ rows }: { rows: Batch[] }) {
   const [tool, setTool] = useState(''),
     [status, setStatus] = useState('');
   const data = rows.filter(
@@ -408,31 +344,20 @@ function RecentRuns({ rows }: { rows: Batch[] }) {
 }
 export function Home() {
   const { dark } = useAppearance();
-  const query = useBatchIndex(),
-    [range, setRange] = useState(lastWeek);
-  const rows = useMemo(
-    () =>
-      (query.data?.items ?? []).filter((r) => {
-        if (!r.created) return false;
-        const d = day(new Date(r.created));
-        return d >= range.from && d <= range.to;
-      }),
-    [range, query.data],
-  );
-  const rangeKey = range.from + '/' + range.to;
+  const query = useBatchIndex();
+  const rows = query.data?.items ?? [];
   return (
     <div className={dark ? 'wb-home wb-dark' : 'wb-home'}>
-      <ScopeHeader range={range} />
-      <DateScope range={range} apply={setRange} />
+      <OverviewHeader />
       <ErrorAlert error={query.error} />
       <Counts rows={rows} ready={!!query.data} />
       {query.data ? (
         <>
           <div className="wb-panels">
-            <ChartPanel key={rangeKey} rows={rows} />
+            <ChartPanel rows={rows} />
             <Inbox rows={rows} />
           </div>
-          <RecentRuns key={rangeKey} rows={rows} />
+          <BatchList rows={rows} />
         </>
       ) : (
         !query.error && (

@@ -4,6 +4,7 @@ import subprocess
 import sys
 from pathlib import Path
 from .files import read, save
+from .inference import arguments
 
 
 class ExecutionPlanner:
@@ -52,10 +53,11 @@ class ExecutionPlanner:
             if init['reviewer'] == 'server_agent':
                 args += ['--case-jobs', str(init.get('case_jobs', 1))]
             if init['reviewer'] == 'dsh_skill':
+                from reviewers.dsh_skill.runtime import OUTPUT_LIMIT
                 args += ['--skill-mode', init['skill_mode'],
                          '--dsh-runtime-mode', init.get('dsh_runtime_mode', 'sandbox'),
-                         '--dsh-max-output-tokens', str(init.get('dsh_max_output_tokens', 8192))]
-                args = self._skill_init_arguments(init, args)
+                         '--dsh-max-output-tokens', str(init.get('dsh_max_output_tokens', OUTPUT_LIMIT))]
+                args = self._skill_init_arguments(init, args) + arguments(init)
         if task:args+=['--instance',task]
         if stage=='review':args+=['--external-timeout-seconds',str(limit)]
         return [sys.executable,str(self.context.root/'backend/src/cloud.py')]+args,env,limit
@@ -112,7 +114,7 @@ class ExecutionPlanner:
         args = [stage, "--run-id", run_id]
         entry = 'backend/src/mcr.py'
         if init is not None:
-            args += ['--dataset', 'data/'+init['dataset'], '--reviewer', init['reviewer'], '--max-output-tokens', str(init['max_tokens'])]
+            args += ['--dataset', 'data/'+init['dataset'], '--reviewer', init['reviewer'], '--max-output-tokens', str(init['max_tokens'])] + arguments(init)
         if task:
             args += ['--task', task]
         if stage == 'review':

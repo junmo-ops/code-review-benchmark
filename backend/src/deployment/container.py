@@ -38,6 +38,8 @@ def prepare():
         path.mkdir(parents=True, exist_ok=True)
     from scheduling.settings import enabled
     if enabled(ROOT):
+        from scheduling.config import cos_options
+        cos_options(ROOT)  # Validate prefixes before launching Web or Worker.
         print('集群 Web 仅提供接口；Worker 负责资源初始化及任务执行。', flush=True)
         return
     from deployment.run_storage import restore_run_data

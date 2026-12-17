@@ -12,10 +12,30 @@ import { RunFields, RunPanel } from './RunSurface';
 import { defaults, evaluators, ready, reviewers, skillMode, type Values } from './createOptions';
 import { Advanced, EvaluationMode, SkillSelection } from './CreateFields';
 
-export function CreateRun({
+import { query } from '../api';
+import { InferenceFields, inferenceText, tunable } from './InferenceFields';
+
+type Draft = { source: string; values: Partial<Values> };
+type Props = { selection?: { suite?: string; dataset?: string }; close: () => void };
+export function CreateRun({ copyFrom, ...props }: Props & { copyFrom?: string }) {
+  const draft = useRemote<Draft>(copyFrom ? query('/api/run-copy', { key: copyFrom }) : undefined);
+  if (copyFrom && !draft.data) return <div className="run-create-page">
+    <Button onClick={props.close}>返回批次列表</Button>
+    {draft.error ? <ErrorAlert error={draft.error} /> : '正在读取原批次配置…'}
+  </div>;
+  return <CreateForm {...props} draft={draft.data} />;
+}
+
+function modelFor(state: Snapshot, profile?: string) {
+  return state.profiles.find(p => p.id === profile)?.review_model ?? '';
+}
+
+function CreateForm({
+  draft,
   selection = {},
   close,
 }: {
+  draft?: Draft;
   selection?: { suite?: string; dataset?: string };
   close: () => void;
 }) {
@@ -31,9 +51,10 @@ export function CreateRun({
     if (initialized.current === selectionKey) return;
     initialized.current = selectionKey;
     form.resetFields();
-    form.setFieldsValue(defaults(state, suiteId, datasetId));
+    const source = draft?.values;
+    form.setFieldsValue({ ...defaults(state, source?.suite ?? suiteId, datasetId), ...source });
     clear();
-  }, [selectionKey, suiteId, datasetId, form, state, clear]);
+  }, [selectionKey, suiteId, datasetId, form, state, clear, draft]);
   const suite = state.catalog.find((s) => s.id === values.suite),
     dataset = suite?.datasets.find((d) => d.id === values.dataset);
   const submit = (start: boolean) =>
@@ -44,13 +65,13 @@ export function CreateRun({
       const result = await submitCreation('/api/jobs', {
         ...data,
         action: 'create',
+        review_parameters: tunable(data.reviewer) ? data.review_parameters : undefined,
         start_after_create: start,
         max_case_retries: data.reviewer === 'lcr' && data.evaluation_mode !== 'stability' ? data.max_case_retries : 0,
         skill_mode: skillMode(data),
         // 统一发成员列表（新契约）；基线不发空数组（后端 creation 拒绝空列表，仅按 skill_mode 判别）。
         skill_versions: data.reviewer === 'dsh_skill' && (data.skill_versions?.length ?? 0)
           ? data.skill_versions : undefined,
-        dsh_max_output_tokens: data.reviewer === 'dsh_skill' ? data.dsh_max_output_tokens : undefined,
         ...(data.suite === 'ccrab' ? { judge_profile: undefined } : {}),
       }, key, 'create');
       await refresh();
@@ -59,6 +80,7 @@ export function CreateRun({
     });
   const changeSuite = (id: string) => {
     const initial = defaults(state, id);
+    form.setFieldValue('review_parameters', {});
     form.setFieldsValue({
       suite: id,
       evaluation_mode: 'quality',
@@ -79,6 +101,7 @@ export function CreateRun({
   return <div className="run-create-page">
     <Heading title="新建测评" description="选择案例、工具和评分方法，生成一个可独立查看的测评批次。"
       action={<Button onClick={close}>返回批次列表</Button>} />
+    {draft && <Alert showIcon type="info" message={'已复制「' + draft.source + '」的配置，将创建新批次。请核对案例、模型和 Skill，未能唯一匹配的项需重新选择。'} />}
     {warning && <Alert showIcon type="warning" message={warning} />}
     <ErrorAlert error={error} />
     <Form form={form} layout="vertical">
@@ -99,17 +122,21 @@ export function CreateRun({
           </div></RunPanel>
           <RunPanel title="工具与评分"><div className="run-form-grid">
             <Form.Item name="reviewer" label="被测工具" rules={[{ required: true }]}>
-              <Select options={reviewers(state, values.suite)} onChange={reviewer => form.setFieldsValue({
+              <Select options={reviewers(state, values.suite)} onChange={reviewer => {
+                form.setFieldValue('review_parameters', {});
+                form.setFieldsValue({
                 timeout_minutes: reviewer === 'server_agent' ? 60 : 10,
                 skill_mode: reviewer === 'dsh_skill' ? 'baseline' : undefined,
                 skill_versions: reviewer === 'dsh_skill' ? [] : undefined,
-              })} />
+                });
+              }} />
             </Form.Item>
             <Form.Item name="review_profile" label="被测模型" rules={[{ required: true }]}>
               <Select options={availableProfiles(state).map(p => ({
                 value: p.id, label: p.label + ' · ' + p.review_model,
               }))} />
             </Form.Item>
+            <InferenceFields tool={values.reviewer} model={modelFor(state, values.review_profile)} />
             {values.reviewer === 'dsh_skill' && <SkillSelection pod={state.dsh_runtime_mode === 'pod'} />}
             <Form.Item name="evaluator" label="评分方法">
               <Select options={evaluators(values.suite)} />
@@ -150,6 +177,11 @@ function plannedCases(suite: string, dataset?: Dataset) {
   return dataset.count + ' 例';
 }
 
+function previewParameters(v: Values): [string, string][] {
+  if (!tunable(v.reviewer)) return [];
+  return [['检视推理参数', inferenceText(v.review_parameters) || '使用默认值']];
+}
+
 function CreationPreview({ state, values, dataset }: { state: Snapshot; values: Values; dataset?: Dataset }) {
   const reviewer = reviewers(state, values.suite).find(r => r.value === values.reviewer)?.label;
   const method = evaluators(values.suite).find(e => e.value === values.evaluator)?.label;
@@ -162,6 +194,7 @@ function CreationPreview({ state, values, dataset }: { state: Snapshot; values: 
     ['测评目的', values.evaluation_mode === 'stability' ? '运行稳定性' : '检视质量'],
     ['被测工具', reviewer],
     ['被测模型', model ?? '待选择'],
+    ...previewParameters(values),
     ['评分方法', method],
     ...(values.suite === 'ccrab' ? [] : [['裁判模型', judge ?? '待选择'] as [string,string]]),
   ]} />;

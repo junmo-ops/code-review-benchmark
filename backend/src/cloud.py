@@ -2,8 +2,9 @@
 import sys
 from runner import cloud as implementation
 if __name__ == "__main__":
+    from application.cli_errors import run_stage
     try:
-        implementation.main()
+        run_stage(implementation.main)
     except KeyboardInterrupt:
         print("已中断，已写入的结果保留；运行 status 查看状态。",file=sys.stderr)
         raise SystemExit(130)

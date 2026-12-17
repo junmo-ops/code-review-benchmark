@@ -50,10 +50,15 @@ def _profile(root):
 def cluster_options(root=PROJECT_ROOT):
     profile, local = _profile(root)
     options = {key: value for key, value in profile.items() if key not in _SECTIONS | {'concurrency'}}
-    scope = os.environ.get('BENCH_CLUSTER_SCOPE')
-    if options.get('mode') == 'mysql' and not local and scope is not None:
+    if local:
+        return options
+    options.pop('scope', None)
+    if options.get('mode') == 'mysql':
+        scope = os.environ.get('BENCH_CLUSTER_SCOPE', '').strip()
+        if not scope:
+            raise ValueError('多实例部署必须设置环境变量 BENCH_CLUSTER_SCOPE，Web 与 Worker 须使用同一值')
         try:
-            options['scope'] = identifier(scope.strip(), 64)
+            options['scope'] = identifier(scope, 64)
         except ValueError as error:
             raise ValueError('BENCH_CLUSTER_SCOPE 须为 1–64 位字母、数字、下划线或连字符') from error
     return options
@@ -90,13 +95,13 @@ def _cos_fields(profile, root):
     return legacy.get('mode'), legacy.get('s3')
 
 
-def _prefix_overrides(options):
+def _deployment_cos_options(options):
     result = dict(options)
     for variable, key in (('BENCH_COS_PREFIX', 'prefix'), ('BENCH_COS_RUN_PREFIX', 'run_prefix')):
-        if variable not in os.environ:
-            continue
-        value = os.environ[variable].strip().strip('/')
-        if not value or any(part in {'', '.', '..'} for part in value.split('/')):
+        value = os.environ.get(variable, '').strip().strip('/')
+        if not value.strip():
+            raise RuntimeError(f'使用 COS 时必须设置环境变量 {variable}，Web 与 Worker 须使用同一值')
+        if any(part.strip() in {'', '.', '..'} for part in value.split('/')):
             raise RuntimeError(variable + ' 须为非空 COS 前缀，不能包含空路径段、. 或 ..')
         result[key] = value
     return result
@@ -110,7 +115,9 @@ def cos_options(root=PROJECT_ROOT):
     mode = os.environ.get('BENCH_CASE_STORAGE_MODE', storage_mode).strip().lower()
     if mode not in ('local', 'cos'):
         raise ValueError('BENCH_CASE_STORAGE_MODE 须为 local 或 cos')
-    return mode, options if local else _prefix_overrides(options)
+    if local or mode == 'local':
+        return mode, options
+    return mode, _deployment_cos_options(options)
 
 
 def _local_cos(values):
@@ -144,11 +151,13 @@ def _local_profile(profile):
     return {'mode': 'mysql', 'scope': scope, 'mysql': mysql, 'cos': _local_cos(profile['cos'])}
 
 
-def load_local_cluster(root=PROJECT_ROOT):
+def load_local_cluster(root=PROJECT_ROOT, *, default_single=False):
     if not _local_process():
         return
     value = _read_object(Path(root) / LOCAL_PROFILE, optional=True)
     if value is None:
+        if default_single:
+            os.environ.setdefault(_LOCAL_SETTINGS_ENV, json.dumps({'mode': 'single', 'cos': {'mode': 'local'}}))
         return
     profile = _local_profile(value)
     credentials = {env: profile['mysql'].pop(key) for key, env in MYSQL_CREDENTIALS.items()}

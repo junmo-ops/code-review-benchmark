@@ -155,7 +155,7 @@ export async function importResource(page, fixtures, path, file, button) {
   await page.getByText(/所选文件导入完成/).waitFor();
 }
 
-export async function form(page, scoring, version, outputLimit) {
+export async function form(page, scoring, version) {
   // version：单个版本对象 / 版本 id / id 数组（覆盖三态：0 个 = 基线、1 个 = 单 Skill、≥2 = 组合）。
   const selected = memberIds(version);
   await page.goto('/');
@@ -190,20 +190,16 @@ export async function form(page, scoring, version, outputLimit) {
   for (const id of selected) await chooseSkill(page, id.slice(0, 12));
   assert.equal(await memberCount(page), selected.length);
   await select(page, '评分方法', scoring);
-  if (outputLimit !== undefined) {
-    await page.getByText('高级参数', { exact: true }).click();
-    await page.getByLabel('DSH 单次输出上限（tokens）', { exact: true }).fill(String(outputLimit));
-  }
 }
 
 async function singleRun(page, fixtures, scoring, version, evidence) {
-  await form(page, scoring, version.id, 32768);
+  await form(page, scoring, version.id);
   const { reply, created } = await saveCreation(page);
   assertPayload(reply, 'skill', [version.id]);
   let snapshot = await waitState(page, (s) => job(s, created.job_id)?.status === 'succeeded', 'Skill 保存', 120);
   const root = resolve(fixtures, '..', 'runs', created.key);
   const cfg = await configOf(root);
-  assertSingleConfig(cfg, version.id, 32768);
+  assertSingleConfig(cfg, version.id, 31248);
   assert.equal(snapshot.runs.find((r) => r.key === created.key).completed, 0);
   // 保存后导入「同一 Skill 的变化版本」，已保存批次的冻结内容不受影响。
   await importResource(page, fixtures, '/skills', 'skill-changed.zip', '导入 Skill');
@@ -223,10 +219,10 @@ async function singleRun(page, fixtures, scoring, version, evidence) {
   assert.equal(load.loaded, true);
   const inputs = JSON.parse(await readFile(join(root, 'raw/demo-ok.model-inputs.json'), 'utf8'));
   assert.ok(inputs.length > 0);
-  assert.ok(inputs.every((request) => request.max_completion_tokens === 32768));
+  assert.ok(inputs.every((request) => request.max_completion_tokens === 31248));
   const report = await api(page, `/api/artifact?key=${created.key}&path=report.zh-CN.md`, undefined, 'GET');
   assert.ok(report.text.includes(version.id));
-  assert.ok(report.text.includes('单次模型输出上限 32768 tokens'));
+  assert.ok(report.text.includes('单次模型输出上限 31248 tokens'));
   await page.goto(`/runs/detail?run=${created.key}&tab=report`);
   await page.getByText(version.id, { exact: false }).first().waitFor();
   const download = page.waitForEvent('download');
@@ -237,7 +233,7 @@ async function singleRun(page, fixtures, scoring, version, evidence) {
 
 async function comboPositive(page, fixtures, members, evidence) {
   const ids = members.map((member) => member.id);
-  await form(page, '案例集原始评分', ids, 32768);
+  await form(page, '案例集原始评分', ids);
   const { reply, created } = await saveCreation(page);
   assertPayload(reply, 'skill', ids);
   let snapshot = await waitState(page, (s) => job(s, created.job_id)?.status === 'succeeded', 'Skill 组合保存', 120);
@@ -274,7 +270,7 @@ async function comboPositive(page, fixtures, members, evidence) {
 
 async function comboRejected(page, members) {
   const ids = members.map((member) => member.id);
-  await form(page, '案例集原始评分', ids, 32768);
+  await form(page, '案例集原始评分', ids);
   assert.equal(await memberCount(page), 2);
   await page.getByText(/^Skill 组合（2 个成员/).waitFor();
   const response = page.waitForResponse(

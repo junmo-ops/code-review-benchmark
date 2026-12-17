@@ -8,7 +8,7 @@ PREVIOUS=CURRENT|{'NotPresent'}
 def sha(path):return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 def read(path):return json.loads(Path(path).read_text(encoding='utf-8'))
 def identity():
-    files=[ROOT/'backend/src/mcr.py', ROOT/'backend/src/local.py']
+    files=[ROOT/'backend/src/mcr.py', ROOT/'backend/src/local.py', ROOT/'backend/src/application/inference.py']
     for directory in ('backend/src/multiround','vendor/mcr','backend/src/runner','backend/src/reviewers/lcr','backend/src/evaluators','vendor/martian'):
         files += [p for p in (ROOT/directory).rglob('*') if p.suffix=='.py' or p.name in ('LICENSE','UPSTREAM.json')]
     return {str(p.relative_to(ROOT)):sha(p) for p in sorted(files)}

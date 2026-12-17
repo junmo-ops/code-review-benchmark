@@ -126,6 +126,14 @@ class ClusterDashboard(Dashboard):
         expected = inspect(self.store, task, case['safe_id'])
         self.queue.recover_agent(job['key'], job, case_id, expected)
 
+    def catalog(self):
+        from webui.case_assets import _registry
+        hidden = set(_registry(self.data).get('hidden_builtins', []))
+        catalog = super().catalog()
+        for suite in catalog:
+            suite['datasets'] = [item for item in suite['datasets'] if item['id'] not in hidden]
+        return catalog
+
     def _create(self, job, spec):
         from runner.cloud import checked_instances
         from webui.profiles import save_run_profile
@@ -134,7 +142,7 @@ class ClusterDashboard(Dashboard):
             raise ValueError('集群当前支持单轮 LCR、服务端 Agent 和 DSH；多轮/修复任务使用单实例部署')
         from .settings import runtime_key
         spec = dict(spec, case_jobs=1, cluster_runtime=retention.PREFIX + runtime_key(spec['reviewer']))
-        resource_revision = self.web_catalog.versions['resources'] if spec.get('skill_versions') else None
+        resource_revision = self.web_catalog.versions['resources']
         dataset = self.dataset_path(spec['dataset'])
         items = checked_instances(dataset, spec['suite'])
         if any(item.instance_id.startswith('__') for item in items):
@@ -197,6 +205,8 @@ class ClusterDashboard(Dashboard):
                      evaluator=spec['evaluator'], created=job['created_at'], profile=job['profile'],
                      cases=cases, total=len(cases), completed=sum(c['status']=='complete' for c in cases),
                      cluster_status=row['status'], distributed=True)
+        from application.inference import describe as inference_description
+        value.setdefault('review_parameters', inference_description(spec))
         value.setdefault('status', 'pending')
         value.setdefault('metrics', {})
         value['artifacts'] = classify_report_artifacts(value.get('artifacts', []))

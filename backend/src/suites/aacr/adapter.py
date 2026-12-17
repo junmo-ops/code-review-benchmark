@@ -20,7 +20,7 @@ class AACRSuite:
                 for i in load_instances(dataset)]
 
     def identity(self):
-        paths = []
+        paths = [ROOT / "backend/src/application/model_retry.py"]
         for directory in (ROOT / "backend/src/suites/aacr", ROOT / "vendor/aacr"):
             paths += [p for p in directory.rglob("*") if p.is_file()
                       and "__pycache__" not in p.parts

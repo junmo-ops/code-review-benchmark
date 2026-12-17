@@ -16,7 +16,7 @@ from runner import model_trace
 from runner.evaluation import MANUAL_CASE_RETRY_ENV
 from runner.paths import PROJECT_ROOT
 from runner.runtime import data_root, config_root
-from . import case_retry, retention
+from . import case_retry, live_logs, retention
 from .contracts import LeaseLost
 from .execution import LeaseGuard
 from .settings import services
@@ -79,14 +79,12 @@ def _tail(path):
 
 def _snapshot(store, run, log, app, payload, *, final=False):
     if retention.enabled(payload):
-        trace = model_trace.select_log(_tail(model_trace.log_path(log)), True)
         from application.score_protocol import progress_reason
         scoring = payload['stage'] == 'rescore'
         reason = progress_reason(run) if scoring else None
         return dict(retention=retention.FORMAT, resume_ready=scoring and not reason, resume_reason=reason,
                     snapshot=retention.capture(store, run, payload, final=final),
-                    log_tail=app.redact(model_trace.select_log(_tail(log), False))[-8000:],
-                    trace_tail=app.redact(trace)[-16000:])
+                    **live_logs.snapshot(log, app.redact))
     # The task log exposed to users is always redacted; credentials live outside the run.
     target = run / 'cluster-execution.log'
     text = _tail(log)
@@ -123,6 +121,7 @@ def _restore_trace(store, log, checkpoint):
 def _monitor(process, store, run, data, log, guard, stop, app, payload):
     resource = payload['stage'] == 'resource'
     checkpoint_at, acknowledged = 0, ''
+    publisher = live_logs.Publisher(log, app) if not resource and retention.enabled(payload) else None
     request = data / 'checkpoint.request'
     deadline = time.monotonic() + 172800
     while process.poll() is None:
@@ -139,6 +138,8 @@ def _monitor(process, store, run, data, log, guard, stop, app, payload):
             if barrier:
                 request.with_suffix('.ack').write_text(token, encoding='ascii')
                 acknowledged = token
+        elif publisher:
+            publisher.tick(guard)
         time.sleep(.3)
 
 
@@ -163,6 +164,8 @@ def _process(payload, data, run, log, store, guard, stop, app):
     env = _task_environment(payload, data)
     if not resource:
         env[model_trace.LOG_ENV] = str(model_trace.log_path(log))
+        env['BENCH_LOG_GENERATION'] = str(guard.lease.generation)
+        env['BENCH_LOG_STAGE'] = payload['stage']
     options = {'creationflags': subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == 'nt' else {'start_new_session': True}
     module = 'scheduling.resource_task' if resource else 'scheduling.task'
     with log.open('w', encoding='utf-8') as output:
@@ -219,7 +222,9 @@ def _score_exit(payload, record, code):
     if summary.get('metrics') and any(a['path'] == 'report.zh-CN.md' and a['size'] > 0
                                       for a in summary.get('artifacts', [])):
         return 0
-    record['log_tail'] = (record.get('log_tail', '') + '\n评分或中文报告未完整保存，原结果未更新。')[-8000:]
+    message = record.get('log_tail', '') + '\n评分或中文报告未完整保存，原结果未更新。'
+    record['log_tail'] = message[-live_logs.OUTPUT_LIMIT:]
+    record['log_truncated'] = record.get('log_truncated', False) or len(message) > live_logs.OUTPUT_LIMIT
     return 1
 
 
@@ -236,7 +241,8 @@ def _execute(queue, store, lease, settings, stop):
             run = data if payload['stage'] == 'resource' else _restore(store, payload, lease.checkpoint, data)
             app = Dashboard(load_jobs=False)
             log = data / 'process.log'
-            _restore_trace(store, log, lease.checkpoint)
+            if not retention.enabled(payload):
+                _restore_trace(store, log, lease.checkpoint)
             code = _process(payload, data, run, log, store, guard, stop, app)
             record = _result(payload, store, run, data, log, app)
             code = _score_exit(payload, record, code)
@@ -300,6 +306,20 @@ def _dispatch(queue, store, settings, owner, stop, runtimes, executor, health):
         health.close()
 
 
+def _dsh_runtimes():
+    from application.inference_compat import previous_tools
+    from reviewers.dsh_skill.adapter import tool_identity
+    from .contracts import encode
+    import hashlib
+    current = tool_identity()
+    key = hashlib.sha256(encode(current).encode()).hexdigest()
+    versions = [key, retention.PREFIX + key]
+    for previous in previous_tools(current):
+        legacy = hashlib.sha256(encode(previous).encode()).hexdigest()
+        versions.extend([legacy, retention.PREFIX + legacy])
+    return versions + [case_retry.runtime_key(v) for v in versions]
+
+
 def _runtimes():
     from .rescore import RUNTIME as RESCORE_RUNTIME
     from .settings import runtime_key
@@ -308,10 +328,11 @@ def _runtimes():
     keys = [score_updates.RUNTIME, RUNTIME, RESCORE_RUNTIME, retention.PREFIX + RESCORE_RUNTIME]
     for reviewer in ('lcr', 'server_agent', 'dsh_skill'):
         try:
-            key = runtime_key(reviewer)
-            keys.extend([key, retention.PREFIX + key])
             if reviewer == 'dsh_skill':
-                keys.extend(case_retry.runtime_key(version) for version in (key, retention.PREFIX + key))
+                keys.extend(_dsh_runtimes())
+            else:
+                key = runtime_key(reviewer)
+                keys.extend([key, retention.PREFIX + key])
         except (OSError, ValueError, RuntimeError):
             print('本实例未提供被测工具：' + reviewer, flush=True)
     return keys

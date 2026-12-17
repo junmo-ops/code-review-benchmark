@@ -1,5 +1,6 @@
 import { Alert, App, Button, Space, Tabs, Typography } from 'antd';
 import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { api, query } from '../api';
 import { useWorkbench } from '../context';
 import { useAction } from '../hooks/useAction';
@@ -174,6 +175,7 @@ function RunCommands({
   onDeleted: () => void;
 }) {
   const { state } = useWorkbench();
+  const navigate = useNavigate();
   return (
       <Space wrap>
         {choice.tab !== currentTab && !(currentTab === 'score' && choice.action === 'resume_score') && <Button
@@ -192,6 +194,8 @@ function RunCommands({
             停止任务
           </Button>
         )}
+        {state.access_role !== 'viewer' && record.suite !== 'ccrab' &&
+          <Button onClick={() => navigate(query('/runs/new', { copy: record.key }))}>复制测评</Button>}
         <DeleteRunButton record={record} disabled={disabled} onDeleted={onDeleted} />
       </Space>
 

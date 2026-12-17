@@ -19,21 +19,22 @@ ENTRY = MODULES / '@deepseek-ai/dsh/lib/bin.js'
 # off as TIMEOUT (aacr-20261111064715892). Stream idle and the bridge's undici
 # bounds use the same value.
 REQUEST_TIMEOUT_SECONDS = 1200
+OUTPUT_LIMIT = 31248
 POLICY = dict(request_retries=0, compaction_retries=1, overflow_retries=1,
-              compaction_failure='abort_turn_no_recovery', context_window=131072, max_output_tokens=8192,
+              compaction_failure='abort_turn_no_recovery', context_window=131072, max_output_tokens=OUTPUT_LIMIT,
               request_timeout_seconds=REQUEST_TIMEOUT_SECONDS,
               compaction='fixed_default_threshold', tools=['read', 'glob', 'grep'],
               tool_read_scope='case_and_task_input_only',
               isolation='bubblewrap_pid_mount_network', model_transport='fixed_endpoint_unix_relay')
 
 
-def output_limit(value=8192):
+def output_limit(value=OUTPUT_LIMIT):
     if type(value) is not int or not 1 <= value <= 65536:
         raise IsolationError('DSH 单次输出上限必须为 1–65536 的整数')
     return value
 
 
-def policy(mode, max_output_tokens=8192, evaluation_mode=None):
+def policy(mode, max_output_tokens=OUTPUT_LIMIT, evaluation_mode=None):
     selected = runtime_mode()
     result = dict(POLICY, max_output_tokens=output_limit(max_output_tokens),
                   runtime_mode=selected, os_isolation=selected == 'sandbox')
@@ -137,6 +138,8 @@ def identity():
     sources = sorted(Path(__file__).parent.glob('*.py')) + [PROJECT_ROOT / 'scripts/dsh' / name
                                                           for name in ('bridge.mjs', 'compaction.mjs', 'scope.mjs', 'candidate.mjs')]
     sources.append(PROJECT_ROOT / 'backend/src/runner/case_attempts.py')
+    sources.append(PROJECT_ROOT / 'backend/src/application/inference.py')
+    sources.append(PROJECT_ROOT / 'backend/src/application/model_retry.py')
     distribution = {}
     if (RUNTIME / 'headless-distribution.json').exists():
         from deployment.dsh_release_validation import validate_installed

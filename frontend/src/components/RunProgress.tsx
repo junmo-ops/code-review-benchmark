@@ -8,6 +8,7 @@ import { ActionControls, SavedAnswerScoreControls } from './RunActions';
 import { EvaluationSummary } from './EvaluationSummary';
 import { RunFields, RunPanel } from './RunSurface';
 import { Status } from './Common';
+import { recordedInference } from './InferenceFields';
 import { toolName } from '../features/workbench/data';
 import { evaluators } from './createOptions';
 import type { Job, Run, SkillListing, TextReply } from '../types';
@@ -26,6 +27,7 @@ function Configuration({ run }: { run: Run }) {
   const fields: [string, string | undefined][] = [
     ['案例集', suiteName(state, run.suite)], ['被测方案', run.skill_mode === 'baseline' ? 'DSH 基线' : tool],
     ['检视模型', run.model], ['裁判模型', run.suite === 'ccrab' ? '不适用' : run.judge_model],
+    ['检视推理参数', recordedInference(run.review_parameters)],
     ['评分方法', evaluator], ['测评目的', { quality: '检视质量', stability: '运行稳定性' }[run.evaluation?.mode ?? '']],
   ];
   if (run.reviewer_version) fields.push(['被测工具版本', run.reviewer_version]);

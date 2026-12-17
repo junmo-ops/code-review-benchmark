@@ -249,9 +249,12 @@ export function Assets({ repository = false }: { repository?: boolean }) {
     message.success(reply.message);
   };
   const remove = (id: string, name: string) => {
-    const description = deletionDescription(repository, id);
+    const archive = state.cluster_mode && !repository;
+    const description = archive
+      ? '移除后，当前环境的所有实例都无法再选择该案例集新建测评。运行中的任务和历史批次不受影响。保留案例文件和仓库，不释放 COS 空间。'
+      : deletionDescription(repository, id);
     confirm({
-      title: `确认删除“${name}”？`, content: description,
+      title: `确认${archive ? '移除' : '删除'}“${name}”？`, content: description,
       action: () => mutate(
         repository ? '/api/repositories/manage' : '/api/cases/manage',
         repository ? { action: 'delete', slug: id } : { action: 'delete', id },
@@ -309,7 +312,7 @@ export function Assets({ repository = false }: { repository?: boolean }) {
             disabled={disabled}
             onClick={() => remove(d.id, d.name ?? d.id)}
           >
-            删除
+            {state.cluster_mode ? '移除' : '删除'}
           </Button>
           <Button
             type="link"

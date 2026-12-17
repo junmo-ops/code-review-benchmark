@@ -68,7 +68,7 @@ def main():
         parser.error("服务器模式请使用部署文档中的 Gunicorn 与独立 Worker，不使用本地 API 入口")
     from scheduling.config import load_local_cluster
     try:
-        load_local_cluster(ROOT)
+        load_local_cluster(ROOT, default_single=True)
     except ValueError as error:
         parser.error(str(error))
     if args.case_upload is not None:

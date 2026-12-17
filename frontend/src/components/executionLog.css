@@ -1,0 +1,18 @@
+.log-layout { display:flex; gap:16px; align-items:stretch; }
+.log-main { flex:1; min-width:0; display:flex; flex-direction:column; gap:10px; }
+.log-tools { display:flex; align-items:center; flex-wrap:wrap; gap:10px; min-height:32px; }
+.log-tools .ant-input-affix-wrapper { width: min(280px, 100%); margin-right:auto; }
+.log-navigator { width:clamp(245px, 22vw, 330px); display:flex; flex-direction:column; gap:10px; border-right:1px solid var(--bench-split); padding-right:14px; }
+.log-task-list { overflow:auto; max-height:48vh; }
+.log-navigator button { display:flex; gap:10px; align-items:center; justify-content:space-between; width:100%; padding:9px 10px; text-align:left; cursor:pointer; background:none; border:0; border-radius:4px; color:inherit; font:inherit; }
+.log-navigator button:hover { background:var(--bench-fill); }
+.log-navigator button[aria-pressed=true] { color:var(--bench-primary); background:color-mix(in srgb,var(--bench-primary) 10%,var(--bench-container)); }
+.log-navigator button span { white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
+.log-attempt { min-width:190px; }
+.log-content { flex:1; min-height:240px; margin:0; font-family:ui-monospace,Menlo,Consolas,monospace; }
+.log-block + .log-block { margin-top:14px; border-top:1px solid var(--bench-split); padding-top:12px; }
+.log-block header { display:flex; gap:12px; align-items:center; flex-wrap:wrap; margin-bottom:8px; white-space:normal; font:14px/1.6 system-ui,sans-serif; }
+.log-block header span { color:var(--bench-secondary); font-size:12px; }
+.log-trace-link { border:0; padding:0; margin:4px 16px 0 0; background:none; color:var(--bench-primary); cursor:pointer; font:inherit; float:left; }
+.log-matches { white-space:pre-wrap; }
+.log-block header strong { overflow-wrap:anywhere; min-width:0; }

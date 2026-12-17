@@ -15,7 +15,9 @@ def complete(run,row,reviewer):
     validate_card(read(p),row,reviewer);return True
 
 def verify(cfg,run):
-    if sha(run/'dataset.jsonl')!=cfg['dataset_sha256'] or identity()!=cfg['identity']:raise ValueError('冻结数据或多轮代码已变化，请新建批次')
+    from application.inference_compat import matches_multiround
+    compatible = matches_multiround(cfg, identity())
+    if sha(run/'dataset.jsonl')!=cfg['dataset_sha256'] or not compatible:raise ValueError('冻结数据或多轮代码已变化，请新建批次')
 
 def check_model(cfg,role):
     keys=('LCR_LLM_MODEL','LCR_LLM_BASE_URL','LCR_LLM_TOKEN') if role=='review' else ('JUDGE_MODEL','JUDGE_BASE_URL','JUDGE_API_KEY')
@@ -46,6 +48,8 @@ def init(args,run):
          'review_endpoint_sha256':endpoint('LCR_LLM_BASE_URL'),'judge_endpoint_sha256':endpoint('JUDGE_BASE_URL'),
          'parameters':{'temperature':0,'max_tokens':args.max_output_tokens,'request_timeout_seconds':180,'max_retries':0},
          'provenance':source,'official_leaderboard_comparable':False,'state_metrics':'internal_matched_state_v1'}
+    from application.inference import freeze
+    freeze(args, cfg)
     if args.reviewer=='lcr':
         from reviewers.lcr.adapter import tool_identity
         cfg['lcr_identity']=tool_identity()
@@ -184,7 +188,7 @@ def evaluate(cases,cfg,run,args):
         print('评分完成：',row['task_id'],value,flush=True)
     report(cases,cfg,run)
 
-def report(cases,cfg,run):
+def _round_results(cases,cfg,run):
     scores=[];states=[]
     for case,row in rows(cases):
         folder=run/'rounds'/row['task_id'];done=complete(run,row,cfg['reviewer']);score=None
@@ -193,8 +197,19 @@ def report(cases,cfg,run):
             if score['answer_sha256']!=sha(folder/'answer.json'):raise ValueError('答卷在评分后变化')
             scores.append(score)
         states.append({'task_id':row['task_id'],'review_complete':done,'score_complete':score is not None,'score':score})
+    return states, scores
+
+
+def report(cases,cfg,run):
+    states, scores = _round_results(cases, cfg, run)
     n=len(states);full=len(scores)==n
-    summary={'status':'complete' if full else 'partial','reviewer':cfg['reviewer'],'total_rounds':n,
+    summary = _summary(cases, cfg, states, scores, full)
+    save(run/'metrics.json',{'summary':summary,'rounds':states})
+    _write_report(cases, cfg, run, summary, states, scores, full)
+
+
+def _summary(cases, cfg, states, scores, full):
+    summary={'status':'complete' if full else 'partial','reviewer':cfg['reviewer'],'total_rounds':len(states),
              'reviewed_rounds':sum(x['review_complete'] for x in states),'scored_rounds':len(scores),
              'complete_prs':sum(all(next(x for x in states if x['task_id']==rr['task_id'])['score_complete'] for rr in c['rounds']) for c in cases),'total_prs':len(cases)}
     if full:
@@ -203,7 +218,11 @@ def report(cases,cfg,run):
         summary['state_accuracy']=total['state_correct']/total['state_known'] if total['state_known'] else None
         summary['state_coverage']=total['state_known']/total['tp'] if total['tp'] else None
         summary['transition_accuracy']=total['transition_correct']/total['state_known'] if total['state_known'] else None
-    save(run/'metrics.json',{'summary':summary,'rounds':states})
+    return summary
+
+
+def _write_report(cases, cfg, run, summary, states, scores, full):
+    n = len(states)
     lines=['# MCR 多轮专项报告','',f"批次：`{run.name}`；被测对象：`{cfg['reviewer']}`；检视模型：`{cfg['review_model']}`；裁判：`{cfg['judge_model']}`。",'',
            f"状态：{summary['status']}；检视完成 {summary['reviewed_rounds']}/{n} 轮；评分完成 {len(scores)}/{n} 轮；完整 PR {summary['complete_prs']}/{len(cases)}。",'',
            '输入采用固定版本的公开逐轮提示词：当轮 diff + 本轮之前的历史讨论，不追加被测模型前轮答卷，不是自主修改闭环。参考标注只进入裁判。',
@@ -219,6 +238,8 @@ def report(cases,cfg,run):
     else:lines+=['','尚未全部评分，未发布完整 PR 汇总分数。']
     if any((run/'rounds'/r['task_id']/'martian/score.json').exists() for _,r in rows(cases)):
         lines += ['','Martian 缺陷匹配对照结果保存在各轮 `martian/score.json`；其原生匹配计数与 MCR 一对一协议不同，不评价状态，不合并分数。']
+    from application.inference import report_note
+    lines.append(report_note(cfg))
     (run/'report.zh-CN.md').write_text('\n'.join(lines)+'\n',encoding='utf-8');print('报告：',run/'report.zh-CN.md',flush=True)
 
 async def martian_compare(cases,cfg,run,args):
@@ -242,16 +263,22 @@ async def martian_compare(cases,cfg,run,args):
         save(folder/'score.json',{'status':'complete','answer_sha256':sha(run/'rounds'/row['task_id']/'answer.json'),'metrics':result,'state_metrics':'not_supported','note':'上游可能多对一，不能当成 MCR 一对一分数；只作缺陷匹配对照'})
         print('Martian 对照完成：',row['task_id'],flush=True)
 
-def main():
+def _parse_arguments():
     p=argparse.ArgumentParser(description='MCR 独立多轮专项；不修改单轮流水线')
     p.add_argument('stage',choices=['init','review','eval','report','status','compare-martian','export','prepare-repos'])
     p.add_argument('--run-id',required=True);p.add_argument('--dataset',type=Path)
     p.add_argument('--reviewer',choices=['llm_direct','lcr'],default=None)
+    p.add_argument('--review-parameters')
     p.add_argument('--max-output-tokens',type=int,default=32768,help='init 冻结直接模型与主裁判的输出上限')
     p.add_argument('--task',help='只执行指定轮次 task_id');p.add_argument('--retry',action='store_true')
     args=p.parse_args()
     if not re_safe(args.run_id):p.error('批次名无效')
-    if args.stage!='init' and (args.reviewer or args.dataset):p.error('reviewer/dataset 仅 init 指定')
+    if args.stage!='init' and (args.reviewer or args.dataset or args.review_parameters is not None):p.error('reviewer/dataset 仅 init 指定')
+    return args
+
+
+def main():
+    args = _parse_arguments()
     run=data_root(ROOT)/'runs/mcr'/args.run_id
     with exclusive(run):
         if args.stage=='init':args.reviewer=args.reviewer or 'llm_direct';init(args,run);return

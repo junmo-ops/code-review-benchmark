@@ -5,13 +5,16 @@ import json
 import os
 from types import SimpleNamespace
 
+from application.model_retry import RATE_LIMIT_DELAYS, RATE_LIMIT_STATUSES, notice, retry_after_seconds, throttle_delay
 from runner.storage import save
 from .decision import VERSION, MAX_INVALID, parse
 
 REQUEST_TIMEOUT = 180
 RETRY_DELAYS = (10, 30)
-RETRY_HTTP_STATUSES = frozenset({408, 409, 429, 500, 502, 503, 504, 585})
-REQUEST_BUDGET = REQUEST_TIMEOUT * (len(RETRY_DELAYS) + 1) + sum(RETRY_DELAYS)
+RETRY_HTTP_STATUSES = RATE_LIMIT_STATUSES | {408, 409, 500, 502, 503, 504, 585}
+MAX_RETRIES = max(len(RETRY_DELAYS), len(RATE_LIMIT_DELAYS))
+WAIT_BUDGET = sum(RATE_LIMIT_DELAYS)
+REQUEST_BUDGET = REQUEST_TIMEOUT * (MAX_RETRIES + 1) + WAIT_BUDGET
 
 
 def fingerprint(value):
@@ -141,26 +144,42 @@ class JudgeTransport:
     async def _request(self, key, kwargs):
         if self.invalid.get(key, 0) >= MAX_INVALID:
             raise ValueError('无效裁判回答已达上限，禁止继续调用')
-        for attempt in range(len(RETRY_DELAYS) + 1):
+        remaining = WAIT_BUDGET
+        for attempt in range(MAX_RETRIES + 1):
             try:
                 self.attempts[key] = self.attempts.get(key, 0) + 1
                 response = await self._one_request(kwargs, self.attempts[key])
                 self._remember(key, len(self.records) - 1, fingerprint(kwargs))
                 return response
             except Exception as error:
-                status = getattr(error, 'status_code', None)
-                reason = f'HTTP {status}' if status is not None else '未返回 HTTP 状态码'
-                failure = (f'裁判请求失败（{reason}，{type(error).__name__}），'
-                           f'第 {self.round} 轮请求 {self.position}')
-                if isinstance(error, IncompleteResponse):
-                    self.invalid[key] = self.invalid.get(key, 0) + 1
-                    if self.invalid[key] >= MAX_INVALID:
-                        raise RuntimeError(f'{failure}。无效裁判回答已达上限，停止评分') from None
-                if not retryable(error) or attempt == len(RETRY_DELAYS):
-                    raise RuntimeError(f'{failure}。进度已保存，可再次评分续评') from None
-                delay = RETRY_DELAYS[attempt]
-                print(f'{failure}。{delay} 秒后重试（{attempt + 1}/{len(RETRY_DELAYS)}）', flush=True)
+                delay, message = self._retry_decision(key, error, attempt, remaining)
+                if delay is None:
+                    raise RuntimeError(f'{message}。进度已保存，可再次评分续评') from None
+                print(message, flush=True)
+                remaining -= delay
                 await asyncio.sleep(delay)
+
+    def _retry_decision(self, key, error, attempt, remaining):
+        status = getattr(error, 'status_code', None)
+        label = f'第 {self.round} 轮请求 {self.position}'
+        if status in RATE_LIMIT_STATUSES:
+            headers = getattr(getattr(error, 'response', None), 'headers', {})
+            delay = throttle_delay(attempt + 1, retry_after_seconds(headers.get('Retry-After')), remaining)
+            message = notice(f'裁判第 {self.round} 轮第 {self.position} 次请求', status, attempt + 1, delay)
+            if self.last_record is not None:
+                self.last_record.update(retry_delay_seconds=delay, retry_reason=message)
+                save(self.run / 'judge-requests.json', self.records)
+            return delay, message
+        reason = f'HTTP {status}' if status is not None else '未返回 HTTP 状态码'
+        failure = f'裁判请求失败（{reason}，{type(error).__name__}），{label}'
+        if isinstance(error, IncompleteResponse):
+            self.invalid[key] = self.invalid.get(key, 0) + 1
+            if self.invalid[key] >= MAX_INVALID:
+                raise RuntimeError(f'{failure}。无效裁判回答已达上限，停止评分') from None
+        if not retryable(error) or attempt >= len(RETRY_DELAYS) or RETRY_DELAYS[attempt] > remaining:
+            return None, failure
+        delay = RETRY_DELAYS[attempt]
+        return delay, f'{failure}。{delay} 秒后重试（{attempt + 1}/{len(RETRY_DELAYS)}）'
 
     async def _one_request(self, kwargs, attempt):
         from openai import AsyncOpenAI

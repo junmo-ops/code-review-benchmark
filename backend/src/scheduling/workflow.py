@@ -32,7 +32,7 @@ class Workflow(CaseQueue):
                            (self.scope, 'resources'))
                 resource = db.fetchone()
                 if not resource or resource['revision'] != resource_revision:
-                    raise ValueError('共享资源已更新，请刷新后重新选择 Skill 版本')
+                    raise ValueError('共享资源已更新，请刷新后重新确认案例集和 Skill')
             db.execute('SELECT run_id FROM bench_scheduler_runs WHERE scope=%s AND run_id=%s',
                        (self.scope, job['key']))
             if db.fetchone():

@@ -35,7 +35,7 @@ def freeze(args, cfg, run):
         raise runtime.IsolationError('排队后 DSH 运行模式已变化，停止批次')
     selection.bind(args, cfg, run)
     limit = getattr(args, 'dsh_max_output_tokens', None)
-    cfg['dsh_max_output_tokens'] = runtime.output_limit(8192 if limit is None else limit)
+    cfg['dsh_max_output_tokens'] = runtime.output_limit(runtime.OUTPUT_LIMIT if limit is None else limit)
     cfg.update(dsh_policy=runtime.policy(cfg['skill_mode'], cfg['dsh_max_output_tokens'], cfg.get('evaluation_mode')),
                repository_mode='head_snapshot_plus_merge_base_diff',
                process_timeout_policy='whole_case_deadline_with_separate_cleanup')
@@ -330,7 +330,8 @@ def _execute_case(run, work, evidence, deadline):
     try:
         with gateway.serve(work / 'model.sock', os.environ['LCR_LLM_BASE_URL'],
                            os.environ['LCR_LLM_TOKEN'], CFG['review_model'], deadline,
-                           evidence_path(evidence, '.requests.json'), redact=redact):
+                           evidence_path(evidence, '.requests.json'), redact=redact,
+                           parameters=CFG.get('review_parameters')):
             return supervisor.execute(runtime.command(work, _prompt(work), CFG), work, evidence, deadline, redact)
     except KeyboardInterrupt:
         interrupted = True
@@ -347,7 +348,8 @@ def _execute_case(run, work, evidence, deadline):
 
 def _verify_conditions(run, work, evidence):
     _verify_batch(run)
-    if tool_identity() != CFG['tool_hashes']:
+    from application.inference_compat import matches_tool
+    if not matches_tool(CFG, tool_identity()):
         raise runtime.IsolationError('DSH 执行期间冻结依赖发生变化，停止批次')
     selection.verify(CFG, run)
     try:
@@ -401,7 +403,7 @@ def _execution_error(raw):
     if kind == 'max-tokens':
         limit = CFG.get('dsh_max_output_tokens', 8192)
         return (f'DSH 模型返回输出截断（max-tokens）；本批次单次输出上限 {limit} tokens。'
-                '未生成完整答卷，未自动续写或重试；调整输出上限须新建批次。')
+                '未生成完整答卷，未自动续写或重试；请检查模型输出限制及检视结果长度。')
     if kind == 'aborted' and detail.get('kind') == 'user':
         return ('DSH 回合被中止（aborted）；对应上下文压力压缩（compaction）失败后的 '
                 'fail-closed 中止，未生成完整答卷；详见脱敏原始日志与会话。')
@@ -411,8 +413,8 @@ def _execution_error(raw):
             return ('DSH 模型通道请求超时（TIMEOUT）：首字节等待超过通道上限，未生成完整答卷；'
                     '详见脱敏原始日志与会话。')
         if code in ('PI_AI_ERROR', 'SERVER', 'TRANSPORT'):
-            return (f'DSH 模型通道调用未完成（{code}）：瞬态故障已由检视中继自动有界重试吸收，'
-                    '仍出现的失败视为持续故障，未生成完整答卷；详见脱敏原始日志与会话。')
+            return (f'DSH 模型通道调用未完成（{code}）：'
+                    '未生成完整答卷；请查看测评输出中的重试记录及模型排障日志。')
     return 'DSH 执行失败，详见脱敏原始日志'
 
 

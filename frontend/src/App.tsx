@@ -107,7 +107,7 @@ function DetailPage() {
 function CreatePage() {
   const [params] = useSearchParams();
   const navigate = useNavigate();
-  return <CreateRun selection={{ suite: params.get('suite') ?? undefined, dataset: params.get('dataset') ?? undefined }}
+  return <CreateRun key={params.toString()} copyFrom={params.get('copy') ?? undefined} selection={{ suite: params.get('suite') ?? undefined, dataset: params.get('dataset') ?? undefined }}
     close={() => navigate('/runs')} />;
 }
 

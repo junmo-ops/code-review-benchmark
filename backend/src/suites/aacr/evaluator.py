@@ -3,6 +3,7 @@ import asyncio,hashlib,json,os,sys
 from types import SimpleNamespace
 from runner.storage import ROOT,save,safe_json
 from .evaluation_resume import prepare_scope, prepare_state, evaluate_rounds
+from application.model_retry import RATE_LIMIT_DELAYS, RATE_LIMIT_STATUSES
 from .judge_transport import JudgeTransport, REQUEST_TIMEOUT, RETRY_DELAYS, RETRY_HTTP_STATUSES
 from .upstream import activate
 from .decision import VERSION, MAX_INVALID
@@ -98,6 +99,7 @@ def _save_audit(run, config, records, status):
          decision_version=VERSION, max_invalid_responses=MAX_INVALID,
          requests=records, semantic_matches=[], eval_rounds=config.get('eval_rounds', 3),
          transport=dict(request_timeout_seconds=REQUEST_TIMEOUT, retry_delays_seconds=list(RETRY_DELAYS),
+                        rate_limit_delays_seconds=list(RATE_LIMIT_DELAYS), rate_limit_statuses=sorted(RATE_LIMIT_STATUSES),
                         retry_http_statuses=sorted(RETRY_HTTP_STATUSES))))
 
 
@@ -140,5 +142,6 @@ def stage_report(run, config):
                          "（忽略大小写、首尾空白，可带单个句号或感叹号）。"
                          f"每轮每个比较累计最多 {audit['max_invalid_responses']} 次无效回答，达到上限停止。"
                          f"每次执行请求超时 {audit['transport']['request_timeout_seconds']} 秒，"
-                         f"重试等待 {audit['transport']['retry_delays_seconds']} 秒，失败用量见裁判审计。\n")
+                         f"常规重试等待 {audit['transport']['retry_delays_seconds']} 秒，"
+                         f"限流默认等待 {audit['transport'].get('rate_limit_delays_seconds', audit['transport']['retry_delays_seconds'])} 秒，失败用量见裁判审计。\n")
     print("中文报告：", path)
